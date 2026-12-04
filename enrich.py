@@ -31,7 +31,8 @@ import db
 
 log = logging.getLogger("enrich")
 
-USER_AGENT = "SpotiStats/0.1 (personal local listening stats)"
+# MusicBrainz asks every app to name itself with a way to contact its maintainer.
+USER_AGENT = "SpotiStats/1.0 ( https://github.com/dinofied/spotistats )"
 MB_ROOT = "https://musicbrainz.org/ws/2/"
 ITUNES_ROOT = "https://itunes.apple.com/search"
 DEEZER_ROOT = "https://api.deezer.com/"
@@ -42,15 +43,17 @@ class LookupError_(Exception):
 
 
 class RateLimited(LookupError_):
-    """A service refused a request ("slow down"). Its queue now waits `delay` seconds."""
+    """A service refused a request. Its queue now waits `delay` seconds."""
 
-    def __init__(self, service, delay):
-        super().__init__(f"{service} asked us to slow down; next request in {int(delay // 60)} min")
+    def __init__(self, service, delay, busy=False):
+        why = "is busy" if busy else "asked us to slow down"
+        super().__init__(f"{service} {why}; next request in {max(1, round(delay / 60))} min")
         self.delay = delay
 
 
 RATE_FILE = db.DATA_DIR / "rate_limits.json"
-BLOCK_WAIT = 30 * 60        # after a refusal, the service gets no request for 30 minutes
+BLOCK_WAIT = 30 * 60        # a refusal aimed at us: the service gets no request for 30 minutes
+BUSY_WAIT = 60              # the service is just busy for everyone: 1, 2, 4... min, up to BLOCK_WAIT
 MAX_RETRY_AFTER = 6 * 3600  # honor a longer Retry-After, up to this
 
 
@@ -72,8 +75,9 @@ def _read_rates():
 
 class RateLimiter:
     """A queue for one service: every request waits its turn, `interval` seconds
-    after the previous one. When the service refuses a request, it gets no request
-    for 30 minutes (or longer if it asks), and the request goes back in line.
+    after the previous one. When the service refuses a request, the request goes
+    back in line and the service waits: 30 minutes if the refusal was aimed at us
+    (or longer if it asks); if it is only busy for everyone, 1, 2, 4... minutes.
     The timer is kept on disk, so a restart can't send a burst or skip a wait."""
 
     def __init__(self, name, interval):
@@ -82,16 +86,18 @@ class RateLimiter:
         self.lock = threading.Lock()
         self.next_at = None   # wall-clock seconds when the next request may go
         self.blocked = False  # True while waiting after a refusal
+        self.strikes = 0      # "busy" refusals in a row
 
     def _load(self):
         entry = _read_rates().get(self.name) or {}
         # Never wait longer than the longest possible wait (guards against clock jumps).
         self.next_at = min(float(entry.get("next", 0)), time.time() + MAX_RETRY_AFTER)
         self.blocked = bool(entry.get("blocked"))
+        self.strikes = int(entry.get("strikes", 0))
 
     def _save(self):
         data = _read_rates()
-        data[self.name] = {"next": self.next_at, "blocked": self.blocked}
+        data[self.name] = {"next": self.next_at, "blocked": self.blocked, "strikes": self.strikes}
         tmp = RATE_FILE.with_suffix(".tmp")
         try:  # write-then-rename: a power cut can't leave a half-written timer file
             tmp.write_text(json.dumps(data))
@@ -111,15 +117,21 @@ class RateLimiter:
             self._save()
 
     def succeeded(self):
-        if self.blocked:
+        if self.blocked or self.strikes:
             with self.lock:
-                self.blocked = False
+                self.blocked, self.strikes = False, 0
                 self._save()
 
-    def refused(self, retry_after=0.0):
-        """The service said slow down: no request for 30 min (or what it asks). Returns the wait."""
+    def refused(self, retry_after=0.0, busy=False):
+        """The service refused: wait 30 min, or 1, 2, 4... min if it is just busy
+        (or what it asks, if longer). Returns the wait."""
         with self.lock:
-            delay = max(BLOCK_WAIT, min(retry_after, MAX_RETRY_AFTER))
+            if busy:
+                base = min(BUSY_WAIT * 2 ** self.strikes, BLOCK_WAIT)
+                self.strikes += 1
+            else:
+                base = BLOCK_WAIT
+            delay = max(base, min(retry_after, MAX_RETRY_AFTER))
             self.next_at = time.time() + delay
             self.blocked = True
             self._save()
@@ -158,7 +170,10 @@ def get_json(url, limiter, slow_codes=(429, 503)):
                 limiter.succeeded()
                 return None
             if e.code in slow_codes:  # "slow down" (MusicBrainz uses 503, Apple 403/429)
-                raise RateLimited(host, limiter.refused(_retry_after(e))) from e
+                # MusicBrainz marks refusals because the whole site is over capacity
+                # (not because of us) with this header; those get short waits.
+                busy = (getattr(e, "headers", None) or {}).get("X-RateLimit-Zone", "").lower() == "global"
+                raise RateLimited(host, limiter.refused(_retry_after(e), busy), busy) from e
             if e.code in (500, 502, 504) and attempt < 2:
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -470,7 +485,7 @@ def run_fetch():
     """Collector side: fetch answers for every queued song, one request at a time.
 
     When a service refuses, the song goes back in line and that service waits
-    30 minutes (the thread just sleeps until then). Other errors (network down)
+    (30 minutes, or a few if it is just busy; the thread sleeps until then). Other errors (network down)
     end the run; the collector tries again later. Everything needed to resume is
     on disk, so a shutdown mid-run loses nothing.
     """

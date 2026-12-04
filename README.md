@@ -56,8 +56,9 @@ The work is split so the collector stays light and the app never waits on the ne
 
 Requests wait in one queue per service, with wide gaps well under each limit: MusicBrainz
 1 every 2 seconds, Apple 10 a minute, Deezer 1 a second. If a service still refuses a
-request, the song goes back in line and that service gets nothing for 30 minutes (longer
-if it asks for longer). The queue, the answers saved so far and the timers are all kept on
+request, the song goes back in line and that service waits: 30 minutes if the refusal was
+aimed at us (longer if it asks for longer). At busy hours MusicBrainz turns away part of
+everyone's requests; those refusals only wait 1, 2, 4... minutes (up to 30). The queue, the answers saved so far and the timers are all kept on
 disk, so turning your PC off loses nothing: the collector picks up where it left off at the
 next login, and a restart can't send a burst. Settings has a button to retry songs that
 found nothing.

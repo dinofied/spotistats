@@ -648,6 +648,10 @@ document.querySelector(".seg").addEventListener("click", (e) => {
 const JOB_WORDS = { export: "Exporting", import: "Importing" };
 let polling = false;
 let pendingSongs = 0;
+// The "paused" note only shows for a while after "Update now", so the user knows why
+// no new genres came in; otherwise a pause just looks like genres still being found.
+const PAUSE_NOTE_MS = 20 * 1000;
+let pauseNoteUntil = 0, lastStatus = null;
 
 function fadeStartCover() {
   const cover = $("#cover");
@@ -668,9 +672,10 @@ function showProgress(label, done, total) {
 
 function showStatus(s) {
   const pill = $("#status");
-  if (s.pending && s.paused_min) {
+  lastStatus = s;
+  if (s.pending && s.paused_min && Date.now() < pauseNoteUntil) {
     pill.classList.add("error");
-    pill.textContent = `A music service asked us to slow down. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
+    pill.textContent = `The genre services are busy. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
   } else if (s.pending) {
     pill.classList.remove("error");
     pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;
@@ -743,6 +748,11 @@ async function update({ manual = false } = {}) {
     if (ch.pending) pollStatus();
     if ((manual || changed) && state.view !== "settings") render({ quiet: !manual });
     lastUpdate = Date.now();
+    if (manual) {
+      pauseNoteUntil = Date.now() + PAUSE_NOTE_MS;
+      showStatus(await api("/api/status"));
+      setTimeout(() => lastStatus && showStatus(lastStatus), PAUSE_NOTE_MS + 50);
+    }
   } catch {}
   updateWhen();
   setTimeout(() => { btn.disabled = false; btn.classList.remove("spinning"); }, manual ? 600 : 0);

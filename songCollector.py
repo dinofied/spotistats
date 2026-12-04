@@ -15,7 +15,8 @@ Design for lightness:
   * a song picked up again right after its last listen (a pause, a jump back)
     continues that listen, unless together they pass its length + 10 s;
   * genre requests run one at a time in per-service queues with wide gaps; a
-    refused request is requeued and that service gets nothing for 30 minutes;
+    refused request is requeued and that service waits (30 minutes, or 1, 2,
+    4... minutes when it is just busy for everyone);
   * the genre queue is kept on disk, so after a shutdown it resumes where it was.
 """
 import asyncio
@@ -229,7 +230,7 @@ class LookupWorker(threading.Thread):
     Wakes every LOOKUP_CHECK_SECONDS, or soon after a new listen is written.
     enrich.run_fetch does the queueing: one request at a time, each waiting its
     turn in that service's queue (wide gaps, kept across restarts). A refused
-    request goes back in line and that service gets nothing for 30 minutes.
+    request goes back in line and that service waits (see enrich.RateLimiter).
     No genre processing here: the raw answers are saved for the app.
     """
 
