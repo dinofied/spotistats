@@ -12,6 +12,8 @@ Design for lightness:
     never touch the disk;
   * the open listen is saved every flush_seconds and on track change/stop,
     so a crash or shutdown loses at most ~30 s;
+  * a song picked up again right after its last listen (a pause, a jump back)
+    continues that listen, unless together they pass its length + 10 s;
   * genre requests run one at a time in per-service queues with wide gaps; a
     refused request is requeued and that service gets nothing for 30 minutes;
   * the genre queue is kept on disk, so after a shutdown it resumes where it was.
@@ -44,6 +46,7 @@ class Snapshot:
     album_artist: str
     playing: bool
     position: float  # seconds into the track (estimated)
+    duration: float = 0.0  # song length in seconds (0 if Spotify didn't say)
 
     @property
     def key(self):
@@ -70,6 +73,17 @@ class Tracker:
         self.max_step = max(3.0, cfg["poll_seconds"] * 3)
         self._reset()
         self.last_tick = None
+        self.prev = self._last_listen()
+
+    def _last_listen(self):
+        """The newest saved listen, so a song resumed after a restart can continue it."""
+        r = self.conn.execute(
+            "SELECT l.id, l.ms_listened, l.track_id, t.artist_credit, t.title FROM listens l "
+            "JOIN tracks t ON t.id = l.track_id ORDER BY l.started_at DESC, l.id DESC LIMIT 1"
+        ).fetchone()
+        if r is None:
+            return None
+        return {"id": r[0], "ms": r[1], "track_id": r[2], "key": (db.norm(r[3]), db.title_key(r[4]))}
 
     def _reset(self):
         self.current = None       # Snapshot of the song being listened to
@@ -81,6 +95,7 @@ class Tracker:
         self.last_flush = 0.0
         self.last_pos = None
         self.cover_pending = False
+        self.merging = None       # the previous listen of this same song, being continued
 
     # -- called once per poll
     def tick(self, snap, now=None):
@@ -101,7 +116,10 @@ class Tracker:
             self.finish()
             self.current = snap
             self.started_at = int(now)
-            self.cover_pending = True
+            if self.prev and self.prev["key"] == snap.key:
+                self.merging = self.prev  # same song again right after: continue that listen
+            else:
+                self.cover_pending = True
         else:
             # Same song: the time since the last poll counts if it was playing then.
             if self._was_playing:
@@ -111,7 +129,7 @@ class Tracker:
         self._was_playing = snap.playing
         self.last_pos = snap.position
 
-        if self.ms >= self.min_ms and now - self.last_flush >= self.flush_every:
+        if (self.ms >= self.min_ms or self.merging) and now - self.last_flush >= self.flush_every:
             self.flush(now)
 
     _was_playing = False
@@ -124,15 +142,50 @@ class Tracker:
             and snap.position + 15 < self.last_pos
         )
 
+    def _limit_ms(self, track_id):
+        """Most a single listen of this song can hold: its length + 10 s (-1 if unknown)."""
+        dur = int(self.current.duration * 1000)
+        if not dur:
+            row = self.conn.execute("SELECT duration_ms FROM tracks WHERE id=?", (track_id,)).fetchone()
+            dur = (row and row[0]) or 0
+        return dur + db.MERGE_SLACK_MS if dur else -1
+
+    def _save_duration(self):
+        """Remember the song's length (used to tell a resumed listen from a second play)."""
+        if self.current.duration:
+            self.conn.execute("UPDATE tracks SET duration_ms=? WHERE id=?",
+                              (int(self.current.duration * 1000), self.track_id))
+
     def flush(self, now=None):
-        if self.current is None or self.ms < self.min_ms:
+        if self.current is None:
             return
         c = self.conn
+        now = time.time() if now is None else now
+        if self.merging is not None:
+            m = self.merging
+            if m["ms"] + self.ms <= self._limit_ms(m["track_id"]):
+                if self.ms:  # still fits in one play of the song: add to the earlier listen
+                    if self.listen_id is None:
+                        self.listen_id, self.track_id = m["id"], m["track_id"]
+                        self._save_duration()
+                        log.info("listen continued: %s - %s", self.current.artist, self.current.title)
+                    c.execute("UPDATE listens SET ms_listened=? WHERE id=?", (m["ms"] + self.ms, m["id"]))
+                    c.commit()
+                    self.last_flush = now
+                return
+            # Past the song's length: it is a second play after all.
+            if self.listen_id is not None:
+                c.execute("UPDATE listens SET ms_listened=? WHERE id=?", (m["ms"], m["id"]))
+                c.commit()
+            self.merging = self.listen_id = None
+        if self.ms < self.min_ms:
+            return
         if self.listen_id is None:
             s = self.current
             self.track_id, self.album_id = db.get_or_create_track(
                 c, s.artist, s.title, s.album, s.album_artist
             )
+            self._save_duration()
             self.listen_id = c.execute(
                 "INSERT INTO listens (track_id, started_at, ms_listened) VALUES (?, ?, ?)",
                 (self.track_id, self.started_at, self.ms),
@@ -143,11 +196,14 @@ class Tracker:
         else:
             c.execute("UPDATE listens SET ms_listened=? WHERE id=?", (self.ms, self.listen_id))
         c.commit()
-        self.last_flush = time.time() if now is None else now
+        self.last_flush = now
 
     def finish(self):
         if self.current is not None:
             self.flush()
+            if self.listen_id is not None:
+                ms = self.ms + (self.merging["ms"] if self.merging else 0)
+                self.prev = {"id": self.listen_id, "ms": ms, "track_id": self.track_id, "key": self.current.key}
         self._reset()
 
     def album_needing_cover(self):
@@ -216,6 +272,10 @@ async def read_snapshot(mgr):
     playing = int(info.playback_status) == PLAYING
     tl = session.get_timeline_properties()
     pos = tl.position.total_seconds()
+    try:
+        duration = max(0.0, (tl.end_time - tl.start_time).total_seconds())
+    except (TypeError, AttributeError):  # no length reported
+        duration = 0.0
     if playing and tl.last_updated_time:
         # Spotify only updates the position on changes; extrapolate.
         pos += (datetime.now(timezone.utc) - tl.last_updated_time).total_seconds()
@@ -226,6 +286,7 @@ async def read_snapshot(mgr):
         album_artist=props.album_artist or "",
         playing=playing,
         position=max(0.0, pos),
+        duration=duration,
     )
     return snap, session
 
@@ -263,6 +324,9 @@ async def run():
     cfg = db.load_config()
     conn = db.connect()
     db.init_schema(conn)
+    merged = db.merge_split_listens(conn)  # older listens a pause split in two
+    if merged:
+        log.info("joined %d listen(s) that a pause had split", merged)
     worker = LookupWorker()
     worker.start()
     tracker = Tracker(conn, cfg, on_new_listen=worker.nudge)

@@ -29,7 +29,9 @@ That one script (takes a couple of minutes the first time):
 5. starts songCollector now
 
 No admin rights are needed. Once it's running, play something on Spotify; listens
-show up after 30 seconds of playing.
+show up after 30 seconds of playing. Pausing a song and picking it up later (even after
+a restart) keeps it one listen, as long as both parts together are no longer than the
+song plus 10 seconds; past that it counts as a second play.
 
 ## Genres
 

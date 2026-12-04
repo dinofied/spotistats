@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
     processed     INTEGER NOT NULL DEFAULT 0,    -- 0 queued, 2 answers fetched, 1 genres done
     tag_source    TEXT,                          -- track | album | apple | deezer | artist | none
+    duration_ms   INTEGER,                       -- song length as Spotify reports it (if seen)
     UNIQUE (artist_id, title_key)
 );
 CREATE TABLE IF NOT EXISTS tags (
@@ -123,7 +124,35 @@ def connect():
 
 def init_schema(conn):
     conn.executescript(SCHEMA)
+    if "duration_ms" not in {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}:
+        conn.execute("ALTER TABLE tracks ADD COLUMN duration_ms INTEGER")  # databases made before it
     conn.commit()
+
+
+MERGE_SLACK_MS = 10_000  # back-to-back parts of one song are one listen up to its length + 10 s
+
+
+def merge_split_listens(conn):
+    """Joins back-to-back listens of the same song (a pause split them) while
+    together they fit in the song's length + 10 s. Longer means it really was
+    played twice, so those stay separate. Songs whose length isn't known yet
+    are left alone. Returns how many listens were folded into the one before."""
+    rows = conn.execute(
+        "SELECT l.id, l.track_id, l.ms_listened, t.duration_ms FROM listens l "
+        "JOIN tracks t ON t.id = l.track_id ORDER BY l.started_at, l.id"
+    ).fetchall()
+    merged, prev = 0, None  # prev: [listen id, track id, ms]
+    for lid, tid, ms, dur in rows:
+        if prev and prev[1] == tid and dur and prev[2] + ms <= dur + MERGE_SLACK_MS:
+            prev[2] += ms
+            conn.execute("UPDATE listens SET ms_listened=? WHERE id=?", (prev[2], prev[0]))
+            conn.execute("DELETE FROM listens WHERE id=?", (lid,))
+            merged += 1
+        else:
+            prev = [lid, tid, ms]
+    if merged:
+        conn.commit()
+    return merged
 
 
 # ---------------------------------------------------------------- config
