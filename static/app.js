@@ -462,6 +462,13 @@ async function renderSettings(token) {
   if (token !== renderToken) return;
   view.innerHTML = `<div class="settings">
     <div class="card">
+      <div class="toggle-row">
+        <div><h2>Recording</h2>
+          <p id="record-hint"></p></div>
+        <button class="switch" id="record" role="switch" aria-checked="${s.record}" aria-label="Record what Spotify plays"></button>
+      </div>
+    </div>
+    <div class="card">
     <h2>Genre lookups</h2>
     <p class="hint sources">Genres come from <b>MusicBrainz</b> (the song, then its album). If it has nothing,
       <b>Apple</b> and <b>Deezer</b> give a broad genre, and the artist's MusicBrainz genres are the last resort.
@@ -505,6 +512,19 @@ async function renderSettings(token) {
     </div>
   </div>`;
 
+  const recordHint = (on) => {
+    $("#record-hint").textContent = on
+      ? "songCollector records what the Spotify desktop app plays on this PC."
+      : "Off: nothing new is recorded. Your stats, imports and genre lookups still work.";
+  };
+  recordHint(s.record);
+  $("#record").onclick = async (e) => {
+    const sw = e.currentTarget, on = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", on); recordHint(on);
+    try {
+      await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ record: on }) });
+    } catch { sw.setAttribute("aria-checked", !on); recordHint(!on); }
+  };
   $("#save").onclick = async () => {
     const body = {
       min_listen_seconds: Number($("#minlisten").value),

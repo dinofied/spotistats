@@ -33,6 +33,10 @@ show up after 30 seconds of playing. Pausing a song and picking it up later (eve
 a restart) keeps it one listen, as long as both parts together are no longer than the
 song plus 10 seconds; past that it counts as a second play.
 
+Don't want anything recorded? Switch off **Settings → Recording**. songCollector then
+stops reading Spotify (within a few seconds, no restart); your stats, imports and genre
+lookups keep working.
+
 ## Genres
 
 No accounts or keys needed. For each new song the first source that finds something wins:

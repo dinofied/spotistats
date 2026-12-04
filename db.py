@@ -18,6 +18,7 @@ CONFIG_PATH = DATA_DIR / "config.json"
 
 DEFAULT_CONFIG = {
     "port": 5847,
+    "record": True,  # songCollector records what Spotify plays (off: stats, imports and lookups only)
     "poll_seconds": 1.0,
     "flush_seconds": 30,
     "min_listen_seconds": 30,

@@ -31,7 +31,7 @@ def conn():
     return c
 
 
-SETTINGS_KEYS = {"min_listen_seconds", "max_tags_per_track", "min_tag_score", "skip_tags"}
+SETTINGS_KEYS = {"record", "min_listen_seconds", "max_tags_per_track", "min_tag_score", "skip_tags"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -193,6 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = db.load_config()
                 for k in SETTINGS_KEYS & incoming.keys():
                     cfg[k] = incoming[k]
+                cfg["record"] = bool(cfg["record"])
                 cfg["min_listen_seconds"] = max(0, int(cfg["min_listen_seconds"]))
                 cfg["max_tags_per_track"] = max(1, min(20, int(cfg["max_tags_per_track"])))
                 cfg["min_tag_score"] = max(0.0, float(cfg["min_tag_score"]))

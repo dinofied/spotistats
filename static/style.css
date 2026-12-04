@@ -333,6 +333,16 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .settings { display: grid; gap: var(--gap); }
 .settings .card { gap: 16px; }
 .hint.sources { margin: 0; font-size: 13px; color: var(--muted); }
+/* On/off switch (Settings > Recording). */
+.toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.toggle-row p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.switch { position: relative; flex: none; width: 42px; height: 24px; border-radius: 12px; border: 0; padding: 0;
+  background: var(--border); cursor: pointer; transition: background .2s ease; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .2s ease; }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(18px); }
+.switch:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
 .hint.sources b { color: var(--text); font-weight: 600; }
 .field { display: grid; gap: 6px; }
 .field label { font-weight: 600; }

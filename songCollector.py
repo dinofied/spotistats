@@ -17,7 +17,9 @@ Design for lightness:
   * genre requests run one at a time in per-service queues with wide gaps; a
     refused request is requeued and that service waits (30 minutes, or 1, 2,
     4... minutes when it is just busy for everyone);
-  * the genre queue is kept on disk, so after a shutdown it resumes where it was.
+  * the genre queue is kept on disk, so after a shutdown it resumes where it was;
+  * recording can be switched off in Settings: then only the genre lookups run
+    (for imported songs) and Spotify isn't read at all.
 """
 import asyncio
 import ctypes
@@ -34,6 +36,7 @@ import db
 PLAYING = 4  # GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
 LOOKUP_CHECK_SECONDS = 120  # how often the lookup thread checks for queued songs
 LOOKUP_DELAY_SECONDS = 20   # after a new listen: wait a bit, so a run of skips is batched
+IDLE_SECONDS = 5            # while recording is off: how often to check whether it's back on
 
 log = logging.getLogger("songCollector")
 
@@ -333,8 +336,23 @@ async def run():
     tracker = Tracker(conn, cfg, on_new_listen=worker.nudge)
     mgr = await Manager.request_async()
     log.info("songCollector started")
+    seen_cfg, recording = _config_stamp(), cfg.get("record", True)
+    if not recording:
+        log.info("recording is off in Settings")
     try:
         while True:
+            stamp = _config_stamp()
+            if stamp != seen_cfg:  # Settings changed: apply without a restart
+                seen_cfg, cfg = stamp, db.load_config()
+                tracker.min_ms = int(cfg["min_listen_seconds"] * 1000)
+                if cfg.get("record", True) != recording:
+                    recording = not recording
+                    log.info("recording turned %s in Settings", "on" if recording else "off")
+                    if not recording:
+                        tracker.finish()  # keep the listen so far, then stop reading Spotify
+            if not recording:
+                await asyncio.sleep(IDLE_SECONDS)
+                continue
             try:
                 snap, session = await read_snapshot(mgr)
                 tracker.tick(snap)
@@ -346,6 +364,14 @@ async def run():
     finally:
         tracker.finish()
         conn.close()
+
+
+def _config_stamp():
+    """Changes whenever config.json is saved (a cheap check, once per poll)."""
+    try:
+        return db.CONFIG_PATH.stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 def single_instance():
