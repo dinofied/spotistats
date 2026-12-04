@@ -1,7 +1,7 @@
 """Shared storage layer: paths, config, schema and name normalization.
 
-Used by the collector (writes listens), the enricher (writes tags) and the
-server (reads stats). SQLite runs in WAL mode so the collector can keep
+Used by the collector (writes listens and raw genre answers), the app (turns
+answers into tags, reads stats). SQLite runs in WAL mode so the collector can keep
 writing while the app reads.
 """
 import json
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     title         TEXT    NOT NULL,
     title_key     TEXT    NOT NULL,
     artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
-    processed     INTEGER NOT NULL DEFAULT 0,    -- 1 once tags were looked up
+    processed     INTEGER NOT NULL DEFAULT 0,    -- 0 queued, 2 answers fetched, 1 genres done
     tag_source    TEXT,                          -- track | album | apple | deezer | artist | none
     UNIQUE (artist_id, title_key)
 );
@@ -92,6 +92,16 @@ CREATE TABLE IF NOT EXISTS listens (
 CREATE INDEX IF NOT EXISTS listens_started ON listens (started_at);
 CREATE INDEX IF NOT EXISTS listens_track   ON listens (track_id);
 CREATE INDEX IF NOT EXISTS tracks_pending  ON tracks (processed);
+-- Raw answers from the genre services ({genre: count}), saved by the collector and
+-- turned into genres by the app. Rows are deleted once processed.
+CREATE TABLE IF NOT EXISTS fetched (
+    owner      TEXT    NOT NULL,                 -- track | album | artist
+    owner_id   INTEGER NOT NULL,
+    source     TEXT    NOT NULL,                 -- track | album | apple | deezer | artist
+    data       TEXT    NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (owner, owner_id, source)
+) WITHOUT ROWID;
 """
 
 

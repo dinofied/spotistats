@@ -41,16 +41,21 @@ No accounts or keys needed. For each new song the first source that finds someth
 4. Deezer, the broad genres of the song's album
 5. MusicBrainz, the artist
 
-Apple and Deezer cover small artists MusicBrainz doesn't know. songCollector looks up new
-songs in the background, about 20 seconds after it records them (and checks every 2 minutes
-for anything still queued), one song at a time. The app never waits for this: it opens with
-your stats straight away, shows "Finding genres for N new songs" in the sidebar while songs
-are queued, and swaps in the genres as they arrive.
+Apple and Deezer cover small artists MusicBrainz doesn't know.
+
+The work is split so the collector stays light and the app never waits on the network:
+
+- **songCollector** asks the services about each new song in the background, about 20 seconds
+  after recording it (and every 2 minutes for anything still queued). It only saves their raw
+  answers, stopping at the first service that has a genre.
+- **The app** turns those saved answers into genres when it opens, and whenever more arrive.
+  This takes milliseconds, so your stats are complete right away. While songs are still
+  queued the sidebar says "Finding genres for N new songs".
 
 Each service gets far fewer requests than its limit allows: MusicBrainz at most 1 a second,
-Apple about 17 a minute, Deezer 4 a second. Only one lookup runs per PC, even with
-several windows open. If a service still asks to slow down, SpotiStats waits as long as
-it asks and retries. If that keeps happening, lookups pause for 15 minutes. Settings has
+Apple about 17 a minute, Deezer 4 a second. Requests are queued one at a time per service,
+and the time of the last one is kept on disk, so even a restart can't send a burst. If a
+service still asks to slow down, the collector waits as long as it asks and retries. If that keeps happening, lookups pause for 15 minutes. Settings has
 a button to retry songs that found nothing.
 
 ## Moving your data to another PC

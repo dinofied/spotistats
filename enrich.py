@@ -10,10 +10,9 @@ For every unprocessed song, the first source that finds something wins:
 Apple and Deezer need no key; they cover small artists MusicBrainz doesn't know.
 
 A song is looked up once. New listens of a known song need no API calls.
-songCollector runs the lookups in the background shortly after a new song is heard,
-so the app never has to wait for them. A machine-wide mutex keeps it to one run at a
-time across the collector and the app. Network failures leave the song unprocessed,
-so it is retried on the next pass.
+songCollector asks the services in the background (fetch) and saves their raw
+answers; the app turns those into genres when it opens (process). Network failures
+leave the song queued, so it is retried on the next pass.
 """
 import json
 import logging
@@ -70,23 +69,54 @@ def _retry_after(err, attempt):
         return 2 ** attempt * 2
 
 
+RATE_FILE = db.DATA_DIR / "rate_limits.json"
+
+
 class RateLimiter:
-    def __init__(self, interval):
+    """Queues requests to one service: each waits until `interval` seconds after
+    the previous one. The time of the last request is kept on disk, so a restart
+    (e.g. at login) can't send a burst right after the previous run's requests."""
+
+    def __init__(self, name, interval):
+        self.name = name
         self.interval = interval
         self.lock = threading.Lock()
-        self.next_at = 0.0
+        self.next_at = None  # wall-clock seconds; loaded on first use
+
+    def _load(self):
+        try:
+            last = float(json.loads(RATE_FILE.read_text()).get(self.name, 0))
+        except (OSError, ValueError, AttributeError):
+            last = 0.0
+        return min(last + self.interval, time.time() + self.interval)  # ignore clock jumps
+
+    def _save(self, at):
+        try:
+            data = json.loads(RATE_FILE.read_text()) if RATE_FILE.exists() else {}
+        except (OSError, ValueError):
+            data = {}
+        data[self.name] = at
+        try:
+            RATE_FILE.write_text(json.dumps(data))
+        except OSError:
+            pass
 
     def wait(self):
         with self.lock:
-            now = time.monotonic()
+            if self.next_at is None:
+                self.next_at = self._load()
+            now = time.time()
             if now < self.next_at:
                 time.sleep(self.next_at - now)
-            self.next_at = max(now, self.next_at) + self.interval
+            sent = max(now, self.next_at)
+            self.next_at = sent + self.interval
+            self._save(sent)
 
 
-MB_LIMIT = RateLimiter(1.1)       # MusicBrainz: 1 request/second average
-ITUNES_LIMIT = RateLimiter(3.5)   # Apple: about 20 requests/minute
-DEEZER_LIMIT = RateLimiter(0.25)  # Deezer: 50 requests per 5 seconds
+# Spacing per service, kept below each one's published limit:
+MB_LIMIT = RateLimiter("musicbrainz", 1.1)  # MusicBrainz: 1 request/second average
+ITUNES_LIMIT = RateLimiter("apple", 3.5)    # Apple: about 20 requests/minute
+DEEZER_LIMIT = RateLimiter("deezer", 0.25)  # Deezer: 50 requests per 5 seconds
 
 
 def get_json(url, limiter, slow_codes=(429, 503)):
@@ -257,8 +287,20 @@ def clean(src, cfg, exclude=()):
 
 
 # ------------------------------------------------------------------- run
+#
+# Two halves, so the collector stays light and the app does the work:
+#   fetch  (songCollector, background): asks the services, one song at a time,
+#          and saves each raw answer ({genre: count}) to the `fetched` table.
+#          Song state goes 0 (queued) -> 2 (answers saved).
+#   process (the app, on launch and on each update): turns saved answers into
+#          genres, fills the album/artist caches, marks the song 1 (done).
+# The fetch side only checks whether an answer has a usable genre, to know when
+# to stop asking further services; it never writes genres.
 
-STATUS = {"running": False, "starting": False, "done": 0, "total": 0, "current": "", "error": "", "finished_at": None}
+QUEUED, DONE, FETCHED = 0, 1, 2
+CHAIN = ("track", "album", "apple", "deezer", "artist")  # tried in this order
+
+STATUS = {"running": False, "done": 0, "total": 0, "current": "", "error": ""}
 _run_lock = threading.Lock()
 
 
@@ -281,93 +323,142 @@ def _cached(conn, table, owner_col, owner_id):
     ]
 
 
-def _album_tags(conn, cfg, album_id):
-    row = conn.execute(
-        "SELECT al.title, al.tags_checked, ar.name FROM albums al JOIN artists ar ON ar.id=al.artist_id WHERE al.id=?",
-        (album_id,),
-    ).fetchone()
-    if row is None:
-        return []
-    if row["tags_checked"]:
-        return _cached(conn, "album_tags", "album_id", album_id)
-    tags = clean(mb_album(row["name"], row["title"]), cfg, exclude=[row["name"], row["title"]])
-    _store(conn, "album_tags", "album_id", album_id, tags)
-    conn.execute("UPDATE albums SET tags_checked=1 WHERE id=?", (album_id,))
-    return tags
+def _raw(conn, owner, owner_id, source):
+    row = conn.execute("SELECT data FROM fetched WHERE owner=? AND owner_id=? AND source=?",
+                       (owner, owner_id, source)).fetchone()
+    return None if row is None else json.loads(row["data"])
 
 
-def _artist_tags(conn, cfg, artist_id):
-    row = conn.execute("SELECT name, tags_checked FROM artists WHERE id=?", (artist_id,)).fetchone()
-    if row is None:
-        return []
-    if row["tags_checked"]:
-        return _cached(conn, "artist_tags", "artist_id", artist_id)
-    tags = clean(mb_artist(row["name"]), cfg, exclude=[row["name"]])
-    _store(conn, "artist_tags", "artist_id", artist_id, tags)
-    conn.execute("UPDATE artists SET tags_checked=1 WHERE id=?", (artist_id,))
+def _save_raw(conn, owner, owner_id, source, data):
+    conn.execute("INSERT OR REPLACE INTO fetched (owner, owner_id, source, data, fetched_at) VALUES (?, ?, ?, ?, ?)",
+                 (owner, owner_id, source, json.dumps(data), int(time.time())))
+    conn.commit()
+
+
+_PENDING_SQL = """SELECT t.id, t.title, t.album_id, t.artist_id, a.name AS artist, al.title AS album,
+                         al.tags_checked AS album_checked, a.tags_checked AS artist_checked
+                  FROM tracks t JOIN artists a ON a.id=t.artist_id
+                  LEFT JOIN albums al ON al.id=t.album_id
+                  WHERE t.processed=? ORDER BY t.id"""
+
+
+def _step(conn, cfg, t, source, fetch):
+    """One link of the chain for song t. Returns (owner, owner_id, raw, exclude, cached).
+
+    raw is the saved answer (fetched now if `fetch` and not saved yet), or None if
+    it isn't there. cached is the album/artist genres when that was already done.
+    """
+    if source == "album":
+        if not t["album_id"]:
+            return None
+        owner, oid, exclude = "album", t["album_id"], [t["artist"], t["album"]]
+        if t["album_checked"]:
+            return owner, oid, None, exclude, _cached(conn, "album_tags", "album_id", oid)
+    elif source == "artist":
+        owner, oid, exclude = "artist", t["artist_id"], [t["artist"]]
+        if t["artist_checked"]:
+            return owner, oid, None, exclude, _cached(conn, "artist_tags", "artist_id", oid)
+    else:
+        owner, oid, exclude = "track", t["id"], [t["artist"]]
+    raw = _raw(conn, owner, oid, source)
+    if raw is None and fetch:
+        artist, title, album = t["artist"], t["title"], t["album"]
+        raw = {"track": lambda: mb_track(artist, title, album),
+               "album": lambda: mb_album(artist, album),
+               "apple": lambda: itunes_track(artist, title, album),
+               "deezer": lambda: deezer_track(artist, title, album),
+               "artist": lambda: mb_artist(artist)}[source]()
+        _save_raw(conn, owner, oid, source, raw)
+    return owner, oid, raw, exclude, None
+
+
+def fetch_track(conn, cfg, t):
+    """Collector side: ask the services in order until one has a usable genre,
+    saving each answer. Then the song waits for the app to process it."""
+    for source in CHAIN:
+        step = _step(conn, cfg, t, source, fetch=True)
+        if step is None:
+            continue
+        _, _, raw, exclude, cached = step
+        if cached or (raw and clean(raw, cfg, exclude=exclude)):
+            break
+    conn.execute("UPDATE tracks SET processed=? WHERE id=? AND processed=?", (FETCHED, t["id"], QUEUED))
+    conn.commit()
+
+
+def _finish_owner(conn, cfg, owner, oid, raw, exclude):
+    """Album/artist answers become that album's/artist's cached genres."""
+    tags = clean(raw or {}, cfg, exclude=exclude)
+    table, col, parent = ("album_tags", "album_id", "albums") if owner == "album" else ("artist_tags", "artist_id", "artists")
+    _store(conn, table, col, oid, tags)
+    conn.execute(f"UPDATE {parent} SET tags_checked=1 WHERE id=?", (oid,))
+    conn.execute("DELETE FROM fetched WHERE owner=? AND owner_id=?", (owner, oid))
     return tags
 
 
 def process_track(conn, cfg, t):
-    artist, title, album = t["artist"], t["title"], t["album"]
-    tags, source = clean(mb_track(artist, title, album), cfg, exclude=[artist]), "track"
-    if not tags and t["album_id"]:
-        tags, source = _album_tags(conn, cfg, t["album_id"]), "album"
-    if not tags:
-        tags, source = clean(itunes_track(artist, title, album), cfg, exclude=[artist]), "apple"
-    if not tags:
-        tags, source = clean(deezer_track(artist, title, album), cfg, exclude=[artist]), "deezer"
-    if not tags:
-        tags, source = _artist_tags(conn, cfg, t["artist_id"]), "artist"
-    if not tags:
-        source = "none"
+    """App side: the first source in the chain with genres wins. Returns
+    (source, tags), or None if an answer is missing (the collector isn't done)."""
+    tags, source = [], "none"
+    for src in CHAIN:
+        step = _step(conn, cfg, t, src, fetch=False)
+        if step is None:
+            continue
+        owner, oid, raw, exclude, cached = step
+        if cached is not None:
+            found = cached
+        elif raw is None:
+            # Not fetched: either the collector stopped at an earlier answer that
+            # settings now filter out, or it isn't finished. Send it back to the queue.
+            conn.execute("UPDATE tracks SET processed=? WHERE id=?", (QUEUED, t["id"]))
+            conn.commit()
+            return None
+        elif owner == "track":
+            found = clean(raw, cfg, exclude=exclude)
+        else:
+            found = _finish_owner(conn, cfg, owner, oid, raw, exclude)
+        if found:
+            tags, source = found, src
+            break
     conn.execute("DELETE FROM track_tags WHERE track_id=?", (t["id"],))
     _store(conn, "track_tags", "track_id", t["id"], tags)
-    conn.execute("UPDATE tracks SET processed=1, tag_source=? WHERE id=?", (source, t["id"]))
+    conn.execute("DELETE FROM fetched WHERE owner='track' AND owner_id=?", (t["id"],))
+    conn.execute("UPDATE tracks SET processed=?, tag_source=? WHERE id=?", (DONE, source, t["id"]))
     conn.commit()
     return source, tags
 
 
-def _machine_lock():
-    """Named mutex so only one lookup run happens on this PC, even with two app
-    windows open (two runs would double the request rate). Returns a handle or None."""
-    import ctypes
-    k32 = ctypes.windll.kernel32
-    handle = k32.CreateMutexW(None, False, "Local\\SpotiStatsLookups")
-    if handle and k32.WaitForSingleObject(handle, 0) in (0, 0x80):  # acquired / abandoned
-        return handle
-    if handle:
-        k32.CloseHandle(handle)
-    return None
+def process_fetched():
+    """App side: turn every saved answer into genres. No network; milliseconds.
+    Returns how many songs got done."""
+    with _run_lock:
+        conn = db.connect()
+        try:
+            cfg = db.load_config()
+            n = 0
+            for t in conn.execute(_PENDING_SQL, (FETCHED,)).fetchall():
+                # album/artist flags may have changed while processing earlier songs
+                t = conn.execute(_PENDING_SQL.replace("WHERE t.processed=?", "WHERE t.id=?"), (t["id"],)).fetchone()
+                done = process_track(conn, cfg, t)
+                if done:
+                    n += 1
+                    log.info("%s - %s -> %s %s", t["artist"], t["title"], done[0], [x for x, _ in done[1]])
+            return n
+        finally:
+            conn.close()
 
 
-def _machine_unlock(handle):
-    import ctypes
-    ctypes.windll.kernel32.ReleaseMutex(handle)
-    ctypes.windll.kernel32.CloseHandle(handle)
-
-
-def run_enrichment():
-    """Process every unprocessed song. Safe to call repeatedly; one run at a time."""
+def run_fetch():
+    """Collector side: fetch answers for every queued song. One run at a time."""
     if not _run_lock.acquire(blocking=False):
-        STATUS["starting"] = False  # a run is already going; "running" covers it
         return
     wait = cooldown_left()
     if wait:
-        STATUS.update(starting=False, error=f"Paused after the music services asked us to slow down. Retrying in {int(wait // 60) + 1} min.")
+        STATUS["error"] = f"paused after a service asked us to slow down, {int(wait // 60) + 1} min left"
         _run_lock.release()
         return
-    machine = _machine_lock()
-    if machine is None:  # another SpotiStats window is already looking up
-        STATUS["starting"] = False
-        _run_lock.release()
-        return
-    STATUS.update(running=True, starting=False, done=0, total=0, current="", error="")
+    STATUS.update(running=True, done=0, total=0, current="", error="")
     conn = db.connect()
-    # The other process may have made its last request a moment ago, and rate limits
-    # are kept per process: leave the slowest service's gap before our first request.
-    if pending_count(conn):
-        time.sleep(ITUNES_LIMIT.interval)
     try:
         cfg = db.load_config()
         if cfg.get("sources_version", 1) < SOURCES_VERSION:
@@ -376,17 +467,12 @@ def run_enrichment():
             cfg = {k: v for k, v in cfg.items() if k != "lastfm_api_key"}
             cfg["sources_version"] = SOURCES_VERSION
             db.save_config(cfg)
-        pending = conn.execute(
-            """SELECT t.id, t.title, t.album_id, t.artist_id, a.name AS artist, al.title AS album
-               FROM tracks t JOIN artists a ON a.id=t.artist_id
-               LEFT JOIN albums al ON al.id=t.album_id
-               WHERE t.processed=0 ORDER BY t.id"""
-        ).fetchall()
+        pending = conn.execute(_PENDING_SQL, (QUEUED,)).fetchall()
         STATUS["total"] = len(pending)
         for t in pending:
+            t = conn.execute(_PENDING_SQL.replace("WHERE t.processed=?", "WHERE t.id=?"), (t["id"],)).fetchone()
             STATUS["current"] = f"{t['artist']} - {t['title']}"
-            source, tags = process_track(conn, cfg, t)
-            log.info("%s - %s -> %s %s", t["artist"], t["title"], source, [n for n, _ in tags])
+            fetch_track(conn, cfg, t)
             STATUS["done"] += 1
     except RateLimited as e:
         _start_cooldown()
@@ -395,18 +481,23 @@ def run_enrichment():
     except LookupError_ as e:
         STATUS["error"] = str(e)
         log.warning("lookup stopped: %s", e)
-    except Exception as e:  # never take the app down
+    except Exception as e:  # never take the collector down
         STATUS["error"] = f"unexpected: {e}"
-        log.exception("enrichment failed")
+        log.exception("fetch failed")
     finally:
         conn.close()
-        STATUS.update(running=False, current="", finished_at=time.time())
-        _machine_unlock(machine)
+        STATUS.update(running=False, current="")
         _run_lock.release()
 
 
-def pending_count(conn):
-    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=0").fetchone()[0]
+def queued_count(conn):
+    """Songs still waiting for the collector to ask the services."""
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=?", (QUEUED,)).fetchone()[0]
+
+
+def fetched_count(conn):
+    """Songs whose answers are saved, waiting for the app to process them."""
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=?", (FETCHED,)).fetchone()[0]
 
 
 def untagged_count(conn):
@@ -416,20 +507,18 @@ def untagged_count(conn):
 def requeue_untagged(conn):
     """Queue songs that found no genres for another lookup (e.g. after new
     sources were added). Albums and artists that found nothing are re-checked too, since
-    they are the fallbacks. Songs that have genres are left alone. Returns the count."""
+    they are the fallbacks; their old answers are dropped so they are asked again.
+    Songs that have genres are left alone. Returns the count."""
     n = conn.execute("UPDATE tracks SET processed=0 WHERE processed=1 AND tag_source='none'").rowcount
     conn.execute("UPDATE albums SET tags_checked=0 WHERE tags_checked=1 "
                  "AND id NOT IN (SELECT album_id FROM album_tags)")
     conn.execute("UPDATE artists SET tags_checked=0 WHERE tags_checked=1 "
                  "AND id NOT IN (SELECT artist_id FROM artist_tags)")
+    conn.execute("DELETE FROM fetched WHERE owner='track' AND owner_id IN (SELECT id FROM tracks WHERE processed=0)")
+    conn.execute("DELETE FROM fetched WHERE owner='album' AND owner_id IN (SELECT id FROM albums WHERE tags_checked=0)")
+    conn.execute("DELETE FROM fetched WHERE owner='artist' AND owner_id IN (SELECT id FROM artists WHERE tags_checked=0)")
     conn.commit()
     return n
-
-
-def start_background():
-    # Marked before the thread starts, so the app never shows stats from before the lookup.
-    STATUS["starting"] = True
-    threading.Thread(target=run_enrichment, name="enrich", daemon=True).start()
 
 
 if __name__ == "__main__":
@@ -437,5 +526,5 @@ if __name__ == "__main__":
     c = db.connect()
     db.init_schema(c)
     c.close()
-    run_enrichment()
-    print(STATUS)
+    run_fetch()
+    print(STATUS, "processed:", process_fetched())

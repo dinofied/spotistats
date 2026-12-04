@@ -630,8 +630,9 @@ document.querySelector(".seg").addEventListener("click", (e) => {
 }));
 
 // ------------------------------------- progress banner, status pill
-// Genre lookups run in the background (in songCollector), so nothing waits for them:
-// the stats show at once and refresh quietly as genres arrive.
+// songCollector asks the genre services in the background and saves the answers;
+// the app turns them into genres (milliseconds) as they arrive. Nothing waits on the
+// network: the stats show at once and refresh quietly as genres come in.
 const JOB_WORDS = { export: "Exporting", import: "Importing" };
 let polling = false;
 let pendingSongs = 0;
@@ -655,10 +656,9 @@ function showProgress(label, done, total) {
 
 function showStatus(s) {
   const pill = $("#status");
-  const lookup = s.lookup;
-  if (s.pending && lookup.error) {
+  if (s.pending && s.paused_min) {
     pill.classList.add("error");
-    pill.textContent = `Genre lookup paused: ${lookup.error}`;
+    pill.textContent = `Genre lookup paused for ${s.paused_min} min: a music service asked us to slow down.`;
   } else if (s.pending) {
     pill.classList.remove("error");
     pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;
@@ -675,13 +675,15 @@ async function pollStatus() {
   let jobRan = false;
   try {
     for (;;) {
-      const s = await api("/api/status");
+      let s = await api("/api/status");
       const job = s.job;
-      const was = pendingSongs;
+      if (s.fetched && !job.running) {  // the collector saved answers: turn them into genres
+        const r = await api("/api/refresh", { method: "POST" });
+        s = await api("/api/status");
+        if (r.processed && state.view !== "settings") render({ quiet: true });
+      }
       pendingSongs = s.pending;
       showStatus(s);
-      // Genres came in: swap the fresh numbers in quietly.
-      if (pendingSongs < was && state.view !== "settings" && !job.running) render({ quiet: true });
 
       if (job.running) {
         jobRan = true;
@@ -695,8 +697,7 @@ async function pollStatus() {
         jobRan = false;
         showResult(job, job.error);
         if (job.kind === "import" && !job.error) {
-          await api("/api/refresh", { method: "POST" });  // look up imported songs without tags
-          render({ quiet: true });
+          render({ quiet: true });  // imported songs without genres are queued for the collector
           continue;
         }
       }
@@ -726,12 +727,8 @@ async function update({ manual = false } = {}) {
     const ch = await api("/api/changes");
     const changed = ch.version !== dataVersion;
     dataVersion = ch.version;
-    if (ch.pending) {
-      // Songs still need genres. The collector looks them up on its own; this only
-      // starts a run here if it isn't doing one (one run per PC at a time).
-      if (manual) await api("/api/refresh", { method: "POST" });
-      pollStatus();
-    }
+    if (ch.fetched) await api("/api/refresh", { method: "POST" });  // new genres from the collector
+    if (ch.pending) pollStatus();
     if ((manual || changed) && state.view !== "settings") render({ quiet: !manual });
     lastUpdate = Date.now();
   } catch {}

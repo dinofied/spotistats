@@ -85,7 +85,7 @@ def export_archive(path, conn=None):
             t_idx[r["id"]] = len(tracks)
             tracks.append({"artist": a_idx[r["artist_id"]], "album": al_idx.get(r["album_id"]),
                            "title": r["title"], "credit": r["artist_credit"],
-                           "processed": bool(r["processed"]), "tag_source": r["tag_source"],
+                           "processed": r["processed"] == 1, "tag_source": r["tag_source"],
                            "tags": _tags(conn, "track_tags", "track_id", r["id"])})
             if len(tracks) % 500 == 0:
                 _progress("Reading songs", len(tracks), len(tracks))

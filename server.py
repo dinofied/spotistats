@@ -98,12 +98,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/changes":  # cheap fingerprint of what the collector has written
                 c = conn()
                 n, last, ms = c.execute("SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(ms_listened), 0) FROM listens").fetchone()
-                pending = enrich.pending_count(c)
-                # pending is part of it, so finished genre lookups also count as a change
-                return self.send_json({"version": f"{n}-{last}-{ms}-{pending}", "pending": pending})
+                queued, fetched = enrich.queued_count(c), enrich.fetched_count(c)
+                # the genre queue is part of it, so new genres also count as a change
+                return self.send_json({"version": f"{n}-{last}-{ms}-{queued}-{fetched}",
+                                       "pending": queued + fetched, "fetched": fetched})
             if path == "/api/status":
-                return self.send_json({"lookup": enrich.STATUS, "job": portable.JOB,
-                                       "pending": enrich.pending_count(conn())})
+                c = conn()
+                queued, fetched = enrich.queued_count(c), enrich.fetched_count(c)
+                return self.send_json({"job": portable.JOB, "pending": queued + fetched, "fetched": fetched,
+                                       "paused_min": int(enrich.cooldown_left() // 60) + 1 if enrich.cooldown_left() else 0})
             if path == "/api/history":
                 a, b = self.range_args(q)
                 limit = min(int(q.get("limit", ["100"])[0]), 500)
@@ -145,13 +148,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        if path == "/api/refresh":
-            enrich.start_background()
-            return self.send_json({"ok": True})
-        if path == "/api/retry-untagged":
+        if path == "/api/refresh":  # turn the collector's saved answers into genres
+            return self.send_json({"ok": True, "processed": enrich.process_fetched()})
+        if path == "/api/retry-untagged":  # the collector asks the services again
             with closing(db.connect()) as c:
                 n = enrich.requeue_untagged(c)
-            enrich.start_background()
             return self.send_json({"ok": True, "queued": n})
         if path in ("/api/export", "/api/import"):  # path chosen in the app's native file dialog
             target = str(self.read_json().get("path") or "")

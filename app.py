@@ -1,8 +1,8 @@
-"""SpotiStats app: on launch, look up tags for new songs, then show the stats.
+"""SpotiStats app: on launch, turn the genre answers songCollector saved into
+genres (no network, well under a second), then show the stats.
 
     pythonw app.py            open in its own window (pywebview)
     python  app.py --browser  open in the default browser instead
-    python  app.py --no-lookup  skip the tag lookup on launch
 """
 import ctypes
 import logging
@@ -58,8 +58,10 @@ def main():
     srv = server.start(cfg["port"])
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
 
-    if "--no-lookup" not in sys.argv:
-        enrich.start_background()
+    try:
+        enrich.process_fetched()
+    except Exception:  # never keep the app from opening
+        logging.getLogger("app").exception("processing genre answers failed")
 
     if "--browser" not in sys.argv:
         try:

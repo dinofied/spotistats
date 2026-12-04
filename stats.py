@@ -47,7 +47,7 @@ def summary(conn, a, b):
         (a, b),
     ).fetchone()
     pending = conn.execute(
-        """SELECT COUNT(*) FROM tracks WHERE processed=0""").fetchone()[0]
+        """SELECT COUNT(*) FROM tracks WHERE processed<>1""").fetchone()[0]
     untagged = conn.execute(
         """SELECT COALESCE(SUM(l.ms_listened),0) FROM listens l JOIN tracks t ON t.id=l.track_id
            WHERE t.processed=1 AND t.tag_source='none' AND l.started_at>=? AND l.started_at<?""",

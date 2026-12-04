@@ -2,8 +2,8 @@
 
 Reads the track Spotify reports to Windows (the media overlay info), adds up
 the time it is actually playing, and writes one row per listen to SQLite.
-A second, background thread looks up genres for new songs (enrich.py), queued
-and rate limited, so the app has nothing to wait for when it opens.
+A second, background thread asks the genre services about new songs and saves
+their raw answers (enrich.run_fetch); the app turns them into genres when it opens.
 Run with pythonw so there is no console window.
 
 Design for lightness:
@@ -12,8 +12,8 @@ Design for lightness:
     never touch the disk;
   * the open listen is saved every flush_seconds and on track change/stop,
     so a crash or shutdown loses at most ~30 s;
-  * lookups run one song at a time behind enrich.py's rate limiters, and pause
-    for 15 minutes if a service asks us to slow down.
+  * genre requests run one song at a time behind enrich.py's rate limiters, and
+    pause for 15 minutes if a service asks us to slow down.
 """
 import asyncio
 import ctypes
@@ -167,12 +167,14 @@ class Tracker:
 # ----------------------------------------------------------------- lookups
 
 class LookupWorker(threading.Thread):
-    """Looks up genres for queued songs, in the background.
+    """Fetches genre answers for queued songs, in the background.
 
     Wakes every LOOKUP_CHECK_SECONDS, or soon after a new listen is written.
-    enrich.run_enrichment does the queueing: one song at a time, every request
-    behind its service's rate limiter, a 15-minute pause if a service says slow
-    down, and a machine-wide lock so the app and the collector never both run.
+    enrich.run_fetch does the queueing: one song at a time, every request
+    waits its turn behind that service's rate limiter (kept across restarts),
+    "slow down" replies are retried after the wait the service asks for, and a
+    repeated one pauses all requests for 15 minutes. No genre processing here:
+    the raw answers are saved for the app.
     """
 
     def __init__(self):
@@ -188,10 +190,10 @@ class LookupWorker(threading.Thread):
         while True:
             try:
                 with closing(db.connect()) as c:
-                    queued = enrich.pending_count(c)
+                    queued = enrich.queued_count(c)
                 if queued and not enrich.cooldown_left():
-                    log.info("looking up genres for %d song(s)", queued)
-                    enrich.run_enrichment()
+                    log.info("fetching genre answers for %d song(s)", queued)
+                    enrich.run_fetch()
                     if enrich.STATUS.get("error"):
                         log.info("lookups: %s", enrich.STATUS["error"])
             except Exception:
