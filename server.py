@@ -91,7 +91,8 @@ class Handler(BaseHTTPRequestHandler):
                 c = conn()
                 return self.send_json({
                     "summary": stats.summary(c, a, b),
-                    "items": stats.TOP[m.group(1)](c, a, b, limit, offset),
+                    "items": stats.TOP[m.group(1)](c, a, b, limit, offset,
+                                                   **({"sort": q.get("sort", ["time"])[0]} if m.group(1) != "genres" else {})),
                 })
             if path == "/api/changes":  # cheap fingerprint of what the collector has written
                 c = conn()

@@ -209,7 +209,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 /* ------------------------------------------------------------------ lists */
 .list { background: var(--card); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
 .row {
-  display: grid; grid-template-columns: 40px 48px minmax(0, 1fr) 70px minmax(120px, 220px);
+  display: grid; grid-template-columns: 40px 48px minmax(0, 1fr) 80px minmax(120px, 220px);
   align-items: center; gap: 14px; padding: 9px 18px; border-top: 1px solid var(--border);
 }
 .row:first-child { border-top: 0; }
@@ -220,12 +220,15 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .row .art.round { border-radius: 50%; }
 .row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .plays { font-size: 12.5px; color: var(--muted); text-align: right; }
+.row .plays { font-size: 12.5px; color: var(--muted); text-align: right; white-space: nowrap; }
 .bar { display: flex; flex-direction: column; gap: 4px; }
 .bar .time { font-size: 13px; font-weight: 600; text-align: right; }
 .bar .track { height: 5px; border-radius: 3px; background: var(--sidebar); overflow: hidden; }
 .bar .fill { height: 100%; background: var(--accent); border-radius: 3px; }
 .more { display: block; margin: 16px auto 0; }
+.list-head { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: 12px;
+  font-size: 12.5px; color: var(--muted); }
+.place .time .dot { color: var(--faint); font-weight: 400; margin: 0 2px; }
 .btn {
   border: 1px solid var(--border); background: var(--card); border-radius: 9px;
   padding: 7px 14px; cursor: pointer;

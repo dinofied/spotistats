@@ -90,7 +90,7 @@ function podium(kind, items) {
       ${art(it, kind)}
       <div class="name">${esc(it.name)}</div>
       <div class="sub">${esc(it.sub)}</div>
-      <div class="time">${fmtTime(it.ms)}</div>
+      <div class="time">${fmtTime(it.ms)}${kind === "songs" ? ` <span class="dot">·</span> ${plural(it.plays, "play")}` : ""}</div>
       <div class="step"><div class="medal">${i + 1}</div></div>
     </div>`;
   });
@@ -116,20 +116,27 @@ async function renderHome(token) {
 }
 
 // ------------------------------------------------------------------ lists
-function rowHtml(it, idx, kind, max) {
-  const pct = max ? Math.max(2, (it.ms / max) * 100) : 0;
+const SORTABLE = new Set(["songs", "artists"]);
+const sortBy = (kind) => (SORTABLE.has(kind) && state.sort === "plays" ? "plays" : "time");
+const metric = (it, sort) => (sort === "plays" ? it.plays : it.ms);
+
+function rowHtml(it, idx, kind, max, sort = "time") {
+  const pct = max ? Math.max(2, (metric(it, sort) / max) * 100) : 0;
   const r = idx + 1;
+  const [main, side] = sort === "plays" ? [plural(it.plays, "play"), fmtTime(it.ms)] : [fmtTime(it.ms), plural(it.plays, "play")];
   return `<div class="row">
     <div class="rank${r <= 3 ? " r" + r : ""}">${r}</div>
     ${art(it, kind)}
     <div style="min-width:0"><div class="name">${esc(it.name)}</div><div class="sub">${esc(it.sub)}</div></div>
-    <div class="plays">${plural(it.plays, "play")}</div>
-    <div class="bar"><div class="time">${fmtTime(it.ms)}</div><div class="track"><div class="fill" style="width:${pct}%"></div></div></div>
+    <div class="plays">${side}</div>
+    <div class="bar"><div class="time">${main}</div><div class="track"><div class="fill" style="width:${pct}%"></div></div></div>
   </div>`;
 }
 
 async function renderList(kind, token) {
-  const d = await api(`/api/top/${kind}?${rangeQuery()}&limit=${PAGE}&offset=0`);
+  const sort = sortBy(kind);
+  const q = `${rangeQuery()}&sort=${sort}`;
+  const d = await api(`/api/top/${kind}?${q}&limit=${PAGE}&offset=0`);
   if (token !== renderToken) return;
   if (!d.items.length) {
     const extra = kind === "genres" && d.summary.plays
@@ -139,25 +146,33 @@ async function renderList(kind, token) {
     return;
   }
   const items = d.items.slice();
-  const max = items[0].ms;
+  const max = metric(items[0], sort);
   const footer = [];
   if (kind === "genres") {
     footer.push("Each song's full listening time counts toward every genre it's tagged with, so genre totals add up to more than your total time.");
     if (d.summary.untagged_ms) footer.push(`${fmtTime(d.summary.untagged_ms)} of listening is on songs with no tags found anywhere.`);
   }
-  view.innerHTML = `<div class="list" id="list">${items.map((it, i) => rowHtml(it, i, kind, max)).join("")}</div>
+  const sortSeg = SORTABLE.has(kind) ? `<div class="list-head"><span>Ranked by</span><div class="seg small" id="sort">
+      <button data-sort="time" class="${sort === "time" ? "active" : ""}">Time listened</button>
+      <button data-sort="plays" class="${sort === "plays" ? "active" : ""}">Plays</button></div></div>` : "";
+  view.innerHTML = `${sortSeg}<div class="list" id="list">${items.map((it, i) => rowHtml(it, i, kind, max, sort)).join("")}</div>
     ${items.length === PAGE ? `<button class="btn more" id="more">Show more</button>` : ""}
     ${footer.map((f) => `<p class="note">${esc(f)}</p>`).join("")}`;
 
   const more = $("#more");
   if (more) more.onclick = async () => {
     more.disabled = true;
-    const next = await api(`/api/top/${kind}?${rangeQuery()}&limit=${PAGE}&offset=${items.length}`);
+    const next = await api(`/api/top/${kind}?${q}&limit=${PAGE}&offset=${items.length}`);
     $("#list").insertAdjacentHTML("beforeend",
-      next.items.map((it, i) => rowHtml(it, items.length + i, kind, max)).join(""));
+      next.items.map((it, i) => rowHtml(it, items.length + i, kind, max, sort)).join(""));
     items.push(...next.items);
     if (next.items.length < PAGE) more.remove(); else more.disabled = false;
   };
+  $("#sort")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-sort]");
+    if (!b || b.dataset.sort === sort) return;
+    state.sort = b.dataset.sort; saveState(); render();
+  });
 }
 
 // --------------------------------------------------------------- insights

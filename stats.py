@@ -58,14 +58,22 @@ def summary(conn, a, b):
     return out
 
 
-def top_tracks(conn, a, b, limit=50, offset=0):
+# Ranking order: by time listened (default) or by number of plays; the other breaks ties.
+_ORDER = {"time": "{ms} DESC, {plays} DESC", "plays": "{plays} DESC, {ms} DESC"}
+
+
+def _order(sort, ms, plays):
+    return _ORDER.get(sort, _ORDER["time"]).format(ms=ms, plays=plays)
+
+
+def top_tracks(conn, a, b, limit=50, offset=0, sort="time"):
     rows = conn.execute(
         """SELECT t.id, t.title AS name, t.artist_credit AS sub, al.title AS album, al.cover,
                   SUM(l.ms_listened) AS ms, COUNT(*) AS plays
            FROM listens l JOIN tracks t ON t.id=l.track_id
            LEFT JOIN albums al ON al.id=t.album_id
            WHERE l.started_at>=? AND l.started_at<?
-           GROUP BY t.id ORDER BY ms DESC, t.title LIMIT ? OFFSET ?""",
+           GROUP BY t.id ORDER BY """ + _order(sort, "ms", "plays") + """, t.title, t.id LIMIT ? OFFSET ?""",
         (a, b, limit, offset),
     ).fetchall()
     out = []
@@ -78,7 +86,7 @@ def top_tracks(conn, a, b, limit=50, offset=0):
     return out
 
 
-def top_artists(conn, a, b, limit=50, offset=0):
+def top_artists(conn, a, b, limit=50, offset=0, sort="time"):
     rows = conn.execute(
         """WITH per_artist AS (
                SELECT t.artist_id, SUM(l.ms_listened) AS ms, COUNT(*) AS plays,
@@ -86,7 +94,7 @@ def top_artists(conn, a, b, limit=50, offset=0):
                FROM listens l JOIN tracks t ON t.id=l.track_id
                WHERE l.started_at>=? AND l.started_at<?
                GROUP BY t.artist_id
-               ORDER BY ms DESC LIMIT ? OFFSET ?),
+               ORDER BY """ + _order(sort, "ms", "plays") + """, t.artist_id LIMIT ? OFFSET ?),
            art AS (   -- cover of the artist's most-listened album in this range
                SELECT t.artist_id, al.cover,
                       ROW_NUMBER() OVER (PARTITION BY t.artist_id ORDER BY SUM(l.ms_listened) DESC) AS rn
@@ -97,7 +105,7 @@ def top_artists(conn, a, b, limit=50, offset=0):
            SELECT ar.id, ar.name, p.ms, p.plays, p.songs, art.cover
            FROM per_artist p JOIN artists ar ON ar.id=p.artist_id
            LEFT JOIN art ON art.artist_id=p.artist_id AND art.rn=1
-           ORDER BY p.ms DESC, ar.name""",
+           ORDER BY """ + _order(sort, "p.ms", "p.plays") + """, ar.name""",
         (a, b, limit, offset, a, b),
     ).fetchall()
     out = []
