@@ -10,7 +10,10 @@ For every unprocessed song, the first source that finds something wins:
 Apple and Deezer need no key; they cover small artists MusicBrainz doesn't know.
 
 A song is looked up once. New listens of a known song need no API calls.
-Network failures leave the song unprocessed so it is retried next launch.
+songCollector runs the lookups in the background shortly after a new song is heard,
+so the app never has to wait for them. A machine-wide mutex keeps it to one run at a
+time across the collector and the app. Network failures leave the song unprocessed,
+so it is retried on the next pass.
 """
 import json
 import logging
@@ -361,6 +364,10 @@ def run_enrichment():
         return
     STATUS.update(running=True, starting=False, done=0, total=0, current="", error="")
     conn = db.connect()
+    # The other process may have made its last request a moment ago, and rate limits
+    # are kept per process: leave the slowest service's gap before our first request.
+    if pending_count(conn):
+        time.sleep(ITUNES_LIMIT.interval)
     try:
         cfg = db.load_config()
         if cfg.get("sources_version", 1) < SOURCES_VERSION:
@@ -396,6 +403,10 @@ def run_enrichment():
         STATUS.update(running=False, current="", finished_at=time.time())
         _machine_unlock(machine)
         _run_lock.release()
+
+
+def pending_count(conn):
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=0").fetchone()[0]
 
 
 def untagged_count(conn):

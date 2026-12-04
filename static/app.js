@@ -1,6 +1,6 @@
 "use strict";
 
-const TITLES = { home: "Home", insights: "Insights", songs: "Songs", artists: "Artists", genres: "Genres", settings: "Settings" };
+const TITLES = { home: "Home", insights: "Insights", songs: "Songs", artists: "Artists", genres: "Genres", history: "History", settings: "Settings" };
 const PAGE = 100;
 
 const state = loadState();
@@ -156,7 +156,7 @@ async function renderHome(token) {
     return;
   }
   let note = "";
-  if (d.summary.pending_tracks) note = `<p class="note">${plural(d.summary.pending_tracks, "song")} still waiting for tag lookup, so genres may change.</p>`;
+  if (d.summary.pending_tracks) note = `<p class="note">${plural(d.summary.pending_tracks, "song")} still waiting for genres (looked up in the background), so genre stats may change.</p>`;
   view.innerHTML = summaryStrip(d.summary) +
     `<div class="podiums">${podium("songs", d.songs)}${podium("artists", d.artists)}${podium("genres", d.genres)}</div>` + note;
 }
@@ -186,7 +186,7 @@ async function renderList(kind, token) {
   if (token !== renderToken) return;
   if (!d.items.length) {
     const extra = kind === "genres" && d.summary.plays
-      ? "Your songs in this period have no tags yet. They are looked up when the app opens."
+      ? "Your songs in this period have no tags yet. Genres are looked up in the background, a few seconds per song."
       : "Play something on Spotify, or pick a different time range.";
     view.innerHTML = emptyState("No listening data for this period", extra);
     return;
@@ -224,6 +224,56 @@ async function renderList(kind, token) {
     activate($("#sort"), b);
     state.sort = b.dataset.sort; saveState(); render();
   });
+}
+
+// ---------------------------------------------------------------- history
+// Every listen in the range, newest first, under a heading per day.
+const clock = (ts) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+function dayLabel(ts) {
+  const d = new Date(ts * 1000), today = new Date();
+  const days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 86400000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric",
+    ...(d.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) });
+}
+
+function historyHtml(items) {
+  const groups = [];
+  for (const it of items) {
+    const label = dayLabel(it.started_at);
+    if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, rows: [] });
+    groups[groups.length - 1].rows.push(`<div class="hrow">
+      <div class="when">${clock(it.started_at)}</div>
+      ${art(it, "songs")}
+      <div style="min-width:0"><div class="name">${esc(it.name)}</div><div class="sub">${esc(it.sub)}</div></div>
+      <div class="dur">${fmtTime(it.ms)}</div>
+    </div>`);
+  }
+  return groups.map((g) => `<h3 class="day-head">${esc(g.label)}</h3><div class="list">${g.rows.join("")}</div>`).join("");
+}
+
+async function renderHistory(token) {
+  const q = rangeQuery();
+  const d = await api(`/api/history?${q}&limit=${PAGE}&offset=0`);
+  if (token !== renderToken) return;
+  if (!d.items.length) {
+    view.innerHTML = emptyState("No listens in this period", "Play something on Spotify, or pick a different time range.");
+    return;
+  }
+  const items = d.items.slice();
+  view.innerHTML = `<div id="history">${historyHtml(items)}</div>
+    ${items.length === PAGE ? `<button class="btn more" id="more">Show more</button>` : ""}`;
+  const more = $("#more");
+  if (more) more.onclick = async () => {
+    more.disabled = true;
+    const next = await api(`/api/history?${q}&limit=${PAGE}&offset=${items.length}`);
+    items.push(...next.items);
+    $("#history").innerHTML = historyHtml(items);  // only grows below, so the scroll position holds
+    markLoaded($("#history"));
+    if (next.items.length < PAGE) more.remove(); else more.disabled = false;
+  };
 }
 
 // --------------------------------------------------------------- insights
@@ -431,7 +481,7 @@ async function renderSettings(token) {
       <h2>Your data</h2>
       <p>Export saves every listen, song, tag and cover to one .zip file. Import it on another PC running SpotiStats
         to get the same stats there. Importing merges: listens already present are skipped, so importing twice is safe.
-        Settings and your API key are not included.</p>
+        Settings are not included.</p>
       <div class="actions">
         <button class="btn" id="export">Export data…</button>
         <button class="btn" id="import">Import data…</button>
@@ -541,17 +591,12 @@ async function render({ quiet = false, resetScroll = false, tabSwitch = false } 
     settle();
     return;
   }
-  if (lookupBusy) {  // never show stats from before the lookup: the cover hides everything
-    setCover(true);
-    view.innerHTML = "";
-    settle();
-    return;
-  }
   if (!quiet) view.innerHTML = `<div class="loading-inline"><span class="spinner"></span>Loading…</div>`;
   try {
     if (state.view === "home") await renderHome(token);
     else if (state.view === "insights") await renderInsights(token);
     else if (state.view === "settings") await renderSettings(token);
+    else if (state.view === "history") await renderHistory(token);
     else await renderList(state.view, token);
   } catch (e) {
     if (token === renderToken) view.innerHTML = emptyState("Couldn't load stats", e.message);
@@ -584,35 +629,17 @@ document.querySelector(".seg").addEventListener("click", (e) => {
   state.from = $("#from").value; state.to = $("#to").value; saveState(); render();
 }));
 
-// ------------------------------------- loading screen, progress banner, pill
+// ------------------------------------- progress banner, status pill
+// Genre lookups run in the background (in songCollector), so nothing waits for them:
+// the stats show at once and refresh quietly as genres arrive.
 const JOB_WORDS = { export: "Exporting", import: "Importing" };
 let polling = false;
-let lookupBusy = false;
-let lookup = { done: 0, total: 0, current: "" };
+let pendingSongs = 0;
 
-let coverTimer = null;
-function setCover(on) {
+function fadeStartCover() {
   const cover = $("#cover");
-  clearTimeout(coverTimer);
-  if (on) {
-    $("#cover-inner").hidden = false;
-    cover.hidden = false;
-    requestAnimationFrame(() => cover.classList.add("show"));
-    updateLoadingScreen();
-  } else if (!cover.hidden) {
-    cover.classList.remove("show");  // fades out, then gets out of the way
-    coverTimer = setTimeout(() => { cover.hidden = true; }, 300);
-  }
-}
-
-function updateLoadingScreen() {
-  if ($("#cover").hidden) return;
-  const known = lookup.total > 0;
-  const pct = known ? Math.min(100, Math.round((lookup.done / lookup.total) * 100)) : 0;
-  $("#ls-track").classList.toggle("indeterminate", !known);
-  $("#ls-fill").style.width = known ? `${Math.max(pct, 2)}%` : "";
-  $("#ls-label").textContent = known
-    ? `Looking up genres for new songs · ${lookup.done} of ${lookup.total} · ${pct}%` : "Checking for new songs";
+  cover.classList.remove("show");
+  setTimeout(() => { cover.hidden = true; }, 300);
 }
 
 function showProgress(label, done, total) {
@@ -626,23 +653,35 @@ function showProgress(label, done, total) {
   $("#progress-fill").style.width = known ? `${Math.max(pct, 2)}%` : "";
 }
 
+function showStatus(s) {
+  const pill = $("#status");
+  const lookup = s.lookup;
+  if (s.pending && lookup.error) {
+    pill.classList.add("error");
+    pill.textContent = `Genre lookup paused: ${lookup.error}`;
+  } else if (s.pending) {
+    pill.classList.remove("error");
+    pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;
+  } else {
+    reveal(pill, false);
+    return;
+  }
+  reveal(pill, true);
+}
+
 async function pollStatus() {
   if (polling) return;
   polling = true;
-  const pill = $("#status");
   let jobRan = false;
   try {
     for (;;) {
       const s = await api("/api/status");
       const job = s.job;
-      lookup = s.lookup;
-      const busy = !!(lookup.running || lookup.starting);
-      if (busy !== lookupBusy) {
-        lookupBusy = busy;
-        if (!busy) setCover(false);
-        render();  // cover on, or fresh stats once the lookup is done
-      }
-      updateLoadingScreen();
+      const was = pendingSongs;
+      pendingSongs = s.pending;
+      showStatus(s);
+      // Genres came in: swap the fresh numbers in quietly.
+      if (pendingSongs < was && state.view !== "settings" && !job.running) render({ quiet: true });
 
       if (job.running) {
         jobRan = true;
@@ -652,30 +691,26 @@ async function pollStatus() {
         reveal($("#progress"), false);
       }
 
-      if (lookup.error && !busy) {
-        pill.classList.add("error");
-        pill.textContent = `Tag lookup paused: ${lookup.error}`;
-        reveal(pill, true);
-      } else reveal(pill, false);
-
       if (jobRan && !job.running) {
         jobRan = false;
         showResult(job, job.error);
         if (job.kind === "import" && !job.error) {
           await api("/api/refresh", { method: "POST" });  // look up imported songs without tags
+          render({ quiet: true });
           continue;
         }
       }
-      if (!job.running && !busy) break;
-      await new Promise((r) => setTimeout(r, 700));
+      if (!job.running && !pendingSongs) break;
+      // Jobs are short and watched closely; background lookups take seconds per song.
+      await new Promise((r) => setTimeout(r, job.running ? 700 : 5000));
     }
   } catch { reveal($("#progress"), false); }
   polling = false;
 }
 
 // ------------------------------------------------------------- updating
-// Every 5 minutes: if the collector wrote anything new, look up new songs (if any)
-// and reload the stats. "Update now" does the same immediately.
+// Every 5 minutes: if the collector wrote anything new (listens or genres), reload
+// the stats in place. "Update now" does the same immediately.
 const AUTO_MS = 5 * 60 * 1000;
 let dataVersion = null, lastUpdate = Date.now();
 
@@ -692,12 +727,12 @@ async function update({ manual = false } = {}) {
     const changed = ch.version !== dataVersion;
     dataVersion = ch.version;
     if (ch.pending) {
-      // New songs: look them up; the loading screen shows, then fresh stats.
-      await api("/api/refresh", { method: "POST" });
+      // Songs still need genres. The collector looks them up on its own; this only
+      // starts a run here if it isn't doing one (one run per PC at a time).
+      if (manual) await api("/api/refresh", { method: "POST" });
       pollStatus();
-    } else if ((manual || changed) && state.view !== "settings") {
-      render({ quiet: !manual });  // automatic reloads swap in place, no loading flash
     }
+    if ((manual || changed) && state.view !== "settings") render({ quiet: !manual });
     lastUpdate = Date.now();
   } catch {}
   updateWhen();
@@ -708,16 +743,11 @@ $("#update").addEventListener("click", () => update({ manual: true }));
 setInterval(() => update(), AUTO_MS);
 setInterval(updateWhen, 30 * 1000);
 
-// Check the lookup state before showing anything, so stale stats never flash up.
+// Show the stats straight away; lookups never hold the app up.
 (async () => {
-  try {
-    const s = await api("/api/status");
-    lookup = s.lookup;
-    lookupBusy = !!(lookup.running || lookup.starting);
-    dataVersion = (await api("/api/changes")).version;
-  } catch {}
+  try { dataVersion = (await api("/api/changes")).version; } catch {}
   updateWhen();
-  if (!lookupBusy) setCover(false);  // nothing to wait for: fade the (empty) start cover away
+  fadeStartCover();
   render();
   pollStatus();
 })();

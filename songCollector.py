@@ -2,26 +2,34 @@
 
 Reads the track Spotify reports to Windows (the media overlay info), adds up
 the time it is actually playing, and writes one row per listen to SQLite.
-No lookups, no processing. Run with pythonw so there is no console window.
+A second, background thread looks up genres for new songs (enrich.py), queued
+and rate limited, so the app has nothing to wait for when it opens.
+Run with pythonw so there is no console window.
 
 Design for lightness:
   * one cheap poll per second (a property read, no network);
   * nothing is written until a listen passes min_listen_seconds, so skips
     never touch the disk;
   * the open listen is saved every flush_seconds and on track change/stop,
-    so a crash or shutdown loses at most ~30 s.
+    so a crash or shutdown loses at most ~30 s;
+  * lookups run one song at a time behind enrich.py's rate limiters, and pause
+    for 15 minutes if a service asks us to slow down.
 """
 import asyncio
 import ctypes
 import logging
 import logging.handlers
+import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import db
 
 PLAYING = 4  # GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+LOOKUP_CHECK_SECONDS = 120  # how often the lookup thread checks for queued songs
+LOOKUP_DELAY_SECONDS = 20   # after a new listen: wait a bit, so a run of skips is batched
 
 log = logging.getLogger("songCollector")
 
@@ -53,8 +61,9 @@ class Tracker:
     """Turns a stream of snapshots into listens. No WinRT here, so it can be
     driven by fake snapshots in tests."""
 
-    def __init__(self, conn, cfg):
+    def __init__(self, conn, cfg, on_new_listen=None):
         self.conn = conn
+        self.on_new_listen = on_new_listen
         self.min_ms = int(cfg["min_listen_seconds"] * 1000)
         self.flush_every = cfg["flush_seconds"]
         self.max_step = max(3.0, cfg["poll_seconds"] * 3)
@@ -128,6 +137,8 @@ class Tracker:
                 (self.track_id, self.started_at, self.ms),
             ).lastrowid
             log.info("listen: %s - %s", s.artist, s.title)
+            if self.on_new_listen:
+                self.on_new_listen()
         else:
             c.execute("UPDATE listens SET ms_listened=? WHERE id=?", (self.ms, self.listen_id))
         c.commit()
@@ -151,6 +162,43 @@ class Tracker:
             self.cover_pending = False
             return None
         return self.album_id
+
+
+# ----------------------------------------------------------------- lookups
+
+class LookupWorker(threading.Thread):
+    """Looks up genres for queued songs, in the background.
+
+    Wakes every LOOKUP_CHECK_SECONDS, or soon after a new listen is written.
+    enrich.run_enrichment does the queueing: one song at a time, every request
+    behind its service's rate limiter, a 15-minute pause if a service says slow
+    down, and a machine-wide lock so the app and the collector never both run.
+    """
+
+    def __init__(self):
+        super().__init__(name="lookups", daemon=True)
+        self.wake = threading.Event()
+
+    def nudge(self):
+        self.wake.set()
+
+    def run(self):
+        import enrich  # network code stays out of the hot polling path
+        time.sleep(LOOKUP_DELAY_SECONDS)
+        while True:
+            try:
+                with closing(db.connect()) as c:
+                    queued = enrich.pending_count(c)
+                if queued and not enrich.cooldown_left():
+                    log.info("looking up genres for %d song(s)", queued)
+                    enrich.run_enrichment()
+                    if enrich.STATUS.get("error"):
+                        log.info("lookups: %s", enrich.STATUS["error"])
+            except Exception:
+                log.exception("lookup pass failed")
+            if self.wake.wait(LOOKUP_CHECK_SECONDS):
+                self.wake.clear()
+                time.sleep(LOOKUP_DELAY_SECONDS)
 
 
 # ------------------------------------------------------------------ WinRT
@@ -215,7 +263,9 @@ async def run():
     cfg = db.load_config()
     conn = db.connect()
     db.init_schema(conn)
-    tracker = Tracker(conn, cfg)
+    worker = LookupWorker()
+    worker.start()
+    tracker = Tracker(conn, cfg, on_new_listen=worker.nudge)
     mgr = await Manager.request_async()
     log.info("songCollector started")
     try:

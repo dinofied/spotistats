@@ -150,6 +150,26 @@ def top_genres(conn, a, b, limit=50, offset=0):
     return out
 
 
+def history(conn, a, b, limit=100, offset=0):
+    """Listens in the range, newest first, one row per listen."""
+    rows = conn.execute(
+        """SELECT l.id, l.started_at, l.ms_listened AS ms, t.title AS name,
+                  t.artist_credit AS artist, al.title AS album, al.cover
+           FROM listens l JOIN tracks t ON t.id=l.track_id
+           LEFT JOIN albums al ON al.id=t.album_id
+           WHERE l.started_at>=? AND l.started_at<?
+           ORDER BY l.started_at DESC, l.id DESC LIMIT ? OFFSET ?""",
+        (a, b, limit, offset),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["covers"] = [d.pop("cover")] if r["cover"] else []
+        d["sub"] = f"{d['artist']} · {d['album']}" if d["album"] else d["artist"]
+        out.append(d)
+    return out
+
+
 TOP = {"songs": top_tracks, "artists": top_artists, "genres": top_genres}
 
 

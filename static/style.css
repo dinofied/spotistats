@@ -248,6 +248,20 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   align-items: center; gap: 14px; padding: 9px 18px; border-top: 1px solid var(--border);
 }
 .row:first-child { border-top: 0; }
+/* history: one row per listen, grouped under day headings */
+.day-head { font-size: 13px; font-weight: 700; color: var(--muted); margin: 22px 4px 8px; letter-spacing: .01em; }
+.day-head:first-child { margin-top: 0; }
+.hrow {
+  display: grid; grid-template-columns: 48px 40px minmax(0, 1fr) auto;
+  align-items: center; gap: 14px; padding: 8px 18px; border-top: 1px solid var(--border);
+}
+.hrow:first-child { border-top: 0; }
+.hrow:hover { background: color-mix(in srgb, var(--hover) 45%, transparent); }
+.hrow .when { font-size: 13px; color: var(--muted); }
+.hrow .art { width: 40px; font-size: 15px; }
+.hrow .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrow .sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrow .dur { font-size: 13px; font-weight: 600; text-align: right; }
 .row:hover { background: color-mix(in srgb, var(--hover) 45%, transparent); }
 .row .rank { font-family: var(--serif); font-size: 15px; font-weight: 600; color: var(--muted); text-align: left; margin-left: -6px;
   font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -314,7 +328,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .stat .label, .place .sub, .update-when, .tooltip, .seg.small button, .chart-sub { font-family: var(--small); }
 /* Stats read better with even-height, equal-width figures (keep them that way whatever the font). */
 .stat .value, .hero-number, .bar .time, .row .plays, .row .rank, .place .time, .chart .tick, .tooltip,
-.summary, .tiles, .update-when, .ls-label, #progress-pct, .result { font-variant-numeric: lining-nums tabular-nums; }
+.summary, .tiles, .update-when, #progress-pct, .hrow .when, .hrow .dur, .result { font-variant-numeric: lining-nums tabular-nums; }
 .chart .bar { fill: var(--accent); transition: fill .12s ease; }
 .chart svg.intro .bar { transform-box: fill-box; transform-origin: bottom; animation: grow-y .55s cubic-bezier(.2,.7,.2,1) both; }
 @keyframes grow-y { from { transform: scaleY(0); } }
@@ -377,7 +391,7 @@ a { color: var(--accent); }
 @keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 @keyframes drop-in { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) {
-  .progress-fill, .progress.indeterminate .progress-fill, .ls-track.indeterminate .progress-fill { animation: none; }
+  .progress-fill, .progress.indeterminate .progress-fill { animation: none; }
   .cover { transition: none; }
 }
 
@@ -387,10 +401,6 @@ a { color: var(--accent); }
   display: grid; place-items: center; opacity: 0; transition: opacity .28s ease;
 }
 .cover.show { opacity: 1; }
-.cover-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 20px; }
-.ls-label { color: var(--muted); font-size: 14px; }
-.ls-track { width: min(420px, 80vw); height: 10px; }
-.ls-track.indeterminate .progress-fill { width: 35% !important; animation: stripes .8s linear infinite, sweep 1.4s ease-in-out infinite; }
 .loading-inline {
   display: flex; align-items: center; justify-content: center; gap: 10px; padding: 80px 0;
   color: var(--muted); animation: fade-in .2s .15s both;  /* only visible if loading takes a moment */

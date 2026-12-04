@@ -98,10 +98,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/changes":  # cheap fingerprint of what the collector has written
                 c = conn()
                 n, last, ms = c.execute("SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(ms_listened), 0) FROM listens").fetchone()
-                pending = c.execute("SELECT COUNT(*) FROM tracks WHERE processed=0").fetchone()[0]
-                return self.send_json({"version": f"{n}-{last}-{ms}", "pending": pending})
+                pending = enrich.pending_count(c)
+                # pending is part of it, so finished genre lookups also count as a change
+                return self.send_json({"version": f"{n}-{last}-{ms}-{pending}", "pending": pending})
             if path == "/api/status":
-                return self.send_json({"lookup": enrich.STATUS, "job": portable.JOB})
+                return self.send_json({"lookup": enrich.STATUS, "job": portable.JOB,
+                                       "pending": enrich.pending_count(conn())})
+            if path == "/api/history":
+                a, b = self.range_args(q)
+                limit = min(int(q.get("limit", ["100"])[0]), 500)
+                offset = max(int(q.get("offset", ["0"])[0]), 0)
+                return self.send_json({"items": stats.history(conn(), a, b, limit, offset)})
             if path == "/api/export/download":  # browser fallback: plain download
                 tmp = Path(tempfile.mkdtemp()) / portable.default_filename()
                 portable.export_archive(tmp)

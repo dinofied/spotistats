@@ -2,8 +2,8 @@
 
 Local listening stats for the Spotify desktop app on Windows. A tiny background
 program (**songCollector**) records what Spotify plays; the **SpotiStats** app shows
-your top songs, artists and genres ranked by time listened, plus insights and charts,
-for any time range. Everything stays on your PC.
+your top songs, artists and genres ranked by time listened, plus insights, charts and
+a history of every listen, for any time range. Everything stays on your PC.
 
 ## Requirements
 
@@ -41,8 +41,11 @@ No accounts or keys needed. For each new song the first source that finds someth
 4. Deezer, the broad genres of the song's album
 5. MusicBrainz, the artist
 
-Apple and Deezer cover small artists MusicBrainz doesn't know. New songs are looked up
-when the app opens, and when the collector records new ones (checked every 5 minutes).
+Apple and Deezer cover small artists MusicBrainz doesn't know. songCollector looks up new
+songs in the background, about 20 seconds after it records them (and checks every 2 minutes
+for anything still queued), one song at a time. The app never waits for this: it opens with
+your stats straight away, shows "Finding genres for N new songs" in the sidebar while songs
+are queued, and swaps in the genres as they arrive.
 
 Each service gets far fewer requests than its limit allows: MusicBrainz at most 1 a second,
 Apple about 17 a minute, Deezer 4 a second. Only one lookup runs per PC, even with
