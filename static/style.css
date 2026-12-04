@@ -106,7 +106,7 @@ nav button.active { background: var(--accent-soft); color: var(--accent-strong);
 .update-when { font-size: 11.5px; color: var(--faint); }
 
 /* ------------------------------------------------------------------ main */
-main { overflow-y: auto; min-width: 0; }
+main { overflow-y: auto; min-width: 0; scrollbar-gutter: stable both-edges; }  /* scrollbar never shifts the layout */
 .topbar {
   position: sticky; top: 0; z-index: 2;
   display: flex; flex-direction: column; align-items: center; gap: 12px;
@@ -118,7 +118,7 @@ h1 { font-family: var(--serif); font-weight: 500; font-size: 30px; margin: 0; le
 h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
 .range { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .seg {
-  display: inline-flex; padding: 3px; gap: 2px;
+  position: relative; display: inline-flex; padding: 3px; gap: 2px;
   background: var(--sidebar); border: 1px solid var(--border); border-radius: 10px;
 }
 .seg button {
@@ -126,8 +126,22 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
   padding: 5px 11px; border-radius: 7px; font-size: 13px; white-space: nowrap;
 }
 .seg button:hover { color: var(--text); }
-.seg button.active { background: var(--card); color: var(--accent-strong); box-shadow: var(--shadow); font-weight: 600; }
-.custom { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+/* No bold on the active button: a width change would shift the whole row. */
+.seg button.active { background: var(--card); color: var(--accent-strong); box-shadow: var(--shadow); }
+.seg button { position: relative; z-index: 1; }
+.seg.has-pill button.active { background: none; box-shadow: none; }
+.seg-pill {
+  position: absolute; z-index: 0; border-radius: 7px; background: var(--card); box-shadow: var(--shadow);
+  transition: left .28s cubic-bezier(.3,.7,.2,1), width .28s cubic-bezier(.3,.7,.2,1), opacity .2s ease;
+}
+.custom {
+  display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px;
+  max-width: 0; opacity: 0; overflow: hidden; margin-left: -10px; pointer-events: none;
+  transition: max-width .3s ease, opacity .2s ease, margin-left .3s ease;
+}
+.custom.open { max-width: 340px; opacity: 1; margin-left: 0; pointer-events: auto; }
+.range { transition: opacity .2s ease; }
+.range.off { opacity: 0; pointer-events: none; }
 .custom input {
   background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px;
 }
@@ -146,8 +160,8 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
 nav button, .seg button, .update-btn, .link, .btn { transition: background-color .15s ease, color .15s ease, box-shadow .15s ease; }
 @keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) {
-  .view, #title { transition: none; }
-  .view.animate > * { animation: none; }
+  .view, #title, .seg-pill, .custom, .range, .reveal, .art img { transition: none; }
+  .view.animate > *, .bar .fill, .row-in, .chart svg.intro .bar { animation: none; }
 }
 
 /* -------------------------------------------------------------- summary */
@@ -196,7 +210,8 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   aspect-ratio: 1; border-radius: 10px; overflow: hidden; flex: none;
   background: var(--sidebar); position: relative;
 }
-.art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.art img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s ease; }
+.art img.loaded { opacity: 1; }
 .art.round { border-radius: 50%; }
 .art.mosaic { display: grid; grid-template-columns: 1fr 1fr; }
 .art.placeholder {
@@ -224,7 +239,10 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .bar { display: flex; flex-direction: column; gap: 4px; }
 .bar .time { font-size: 13px; font-weight: 600; text-align: right; }
 .bar .track { height: 5px; border-radius: 3px; background: var(--sidebar); overflow: hidden; }
-.bar .fill { height: 100%; background: var(--accent); border-radius: 3px; }
+.bar .fill { height: 100%; background: var(--accent); border-radius: 3px;
+  transform-origin: left; animation: grow-x .6s cubic-bezier(.2,.7,.2,1) both; }
+.row-in { animation: view-in .3s ease-out both; }
+@keyframes grow-x { from { transform: scaleX(0); } }
 .more { display: block; margin: 16px auto 0; }
 .list-head { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: 12px;
   font-size: 12.5px; color: var(--muted); }
@@ -269,7 +287,12 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .chart .grid { stroke: var(--border); stroke-width: 1; }
 .chart .axis { stroke: var(--faint); stroke-width: 1; }
 .chart .tick { fill: var(--muted); font-size: 11px; font-family: var(--sans); }
-.chart .bar { fill: var(--accent); }
+.chart .bar { fill: var(--accent); transition: fill .12s ease; }
+.chart svg.intro .bar { transform-box: fill-box; transform-origin: bottom; animation: grow-y .55s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes grow-y { from { transform: scaleY(0); } }
+/* Automatic in-place reloads (no .animate) swap silently: no regrowing bars or fading covers. */
+.view:not(.animate) .bar .fill, .view:not(.animate) .chart svg.intro .bar { animation: none; }
+.view:not(.animate) .art img { opacity: 1; transition: none; }
 .chart .bar.on { fill: var(--accent-strong); }
 .chart .hit { fill: transparent; cursor: default; }
 .tooltip {
@@ -302,8 +325,13 @@ a { color: var(--accent); }
 .progress {
   width: min(560px, 100%); padding: 10px 14px 12px; text-align: left;
   background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
-  animation: drop-in .25s ease-out;
 }
+/* Fade + collapse for things that come and go (progress banner, status pill). */
+.reveal { opacity: 0; max-height: 0; margin-top: -12px; overflow: hidden;
+  transition: opacity .22s ease, max-height .26s ease, margin-top .26s ease; }
+.reveal.in { opacity: 1; max-height: 120px; margin-top: 0; }
+.status.reveal { margin-top: 0; margin-bottom: 0; }
+.status.reveal.in { margin-bottom: 8px; }
 .progress-text { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
 .progress-text #progress-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .progress-text #progress-pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent-strong); }

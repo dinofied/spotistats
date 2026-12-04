@@ -28,6 +28,52 @@ async function api(path, opts) {
   if (!res.ok) throw new Error(`${res.status} ${path}`);
   return res.json();
 }
+/** Show/hide with a fade (and collapse) instead of popping. Pairs with .reveal in style.css. */
+function reveal(el, on) {
+  if (!el) return;
+  clearTimeout(el._revealTimer);
+  if (on) {
+    if (el.hidden) { el.hidden = false; void el.offsetWidth; }  // start from the hidden state
+    el.classList.add("in");
+  } else if (!el.hidden) {
+    el.classList.remove("in");
+    el._revealTimer = setTimeout(() => { el.hidden = true; }, 260);
+  }
+}
+
+/** Sliding highlight behind the active button of a segmented control. */
+function placePill(seg, animate = true) {
+  if (!seg) return;
+  let pill = seg.querySelector(".seg-pill");
+  if (!pill) {
+    pill = document.createElement("span");
+    pill.className = "seg-pill";
+    seg.prepend(pill);
+    seg.classList.add("has-pill");
+    animate = false;
+  }
+  const act = seg.querySelector("button.active");
+  pill.style.opacity = act ? "1" : "0";
+  if (!act) return;
+  if (!animate) pill.style.transition = "none";
+  Object.assign(pill.style, { left: `${act.offsetLeft}px`, top: `${act.offsetTop}px`,
+    width: `${act.offsetWidth}px`, height: `${act.offsetHeight}px` });
+  if (!animate) { void pill.offsetWidth; pill.style.transition = ""; }
+}
+/** Mark a button active and slide the pill to it right away (before the page re-renders). */
+function activate(seg, btn) {
+  seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+  placePill(seg);
+}
+const replacePills = () => document.querySelectorAll(".seg.has-pill").forEach((s) => placePill(s, false));
+addEventListener("resize", replacePills);
+document.fonts?.ready.then(replacePills);  // widths change once the fonts are in
+
+// Covers fade in once loaded instead of popping in.
+document.addEventListener("load", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("loaded"); }, true);
+document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("failed"); }, true);
+const markLoaded = (root) => root.querySelectorAll("img").forEach((i) => { if (i.complete && i.naturalWidth) i.classList.add("loaded"); });
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -163,14 +209,19 @@ async function renderList(kind, token) {
   if (more) more.onclick = async () => {
     more.disabled = true;
     const next = await api(`/api/top/${kind}?${q}&limit=${PAGE}&offset=${items.length}`);
+    const firstNew = $("#list").children.length;
     $("#list").insertAdjacentHTML("beforeend",
       next.items.map((it, i) => rowHtml(it, items.length + i, kind, max, sort)).join(""));
+    [...$("#list").children].slice(firstNew).forEach((r, i) => {
+      r.classList.add("row-in"); r.style.animationDelay = `${Math.min(i * 12, 240)}ms`;
+    });
     items.push(...next.items);
     if (next.items.length < PAGE) more.remove(); else more.disabled = false;
   };
   $("#sort")?.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-sort]");
     if (!b || b.dataset.sort === sort) return;
+    activate($("#sort"), b);
     state.sort = b.dataset.sort; saveState(); render();
   });
 }
@@ -216,6 +267,7 @@ function durationTicks(max) {
 
 /** Single-series bar chart (SVG): thin bars, 4px rounded data ends, 2px gaps, hover tooltip. */
 function barChart(host, points, { height = 190, labelEvery = 1, xLabel, tip }) {
+  let first = true;
   const draw = () => {
     const W = Math.max(host.clientWidth, 280), H = height;
     const pad = { l: 44, r: 8, t: 10, b: 26 };
@@ -239,12 +291,13 @@ function barChart(host, points, { height = 190, labelEvery = 1, xLabel, tip }) {
       if (h > 0) {
         const r = Math.min(4, bw / 2, h);
         const yb = pad.t + ih, yt = yb - h;
-        bars += `<path class="bar" data-i="${i}" d="M${x} ${yb}V${yt + r}Q${x} ${yt} ${x + r} ${yt}H${x + bw - r}Q${x + bw} ${yt} ${x + bw} ${yt + r}V${yb}Z"/>`;
+        bars += `<path class="bar" data-i="${i}" style="animation-delay:${Math.round((i / points.length) * 220)}ms" d="M${x} ${yb}V${yt + r}Q${x} ${yt} ${x + r} ${yt}H${x + bw - r}Q${x + bw} ${yt} ${x + bw} ${yt + r}V${yb}Z"/>`;
       }
       hits += `<rect class="hit" data-i="${i}" x="${pad.l + i * slot}" y="${pad.t}" width="${slot}" height="${ih}"/>`;
       if (i % labelEvery === 0) labels += `<text class="tick" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${esc(xLabel(p, i))}</text>`;
     });
-    host.innerHTML = `<svg width="${W}" height="${H}" role="img">${grid}<line class="axis" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>${bars}${labels}${hits}</svg><div class="tooltip" hidden></div>`;
+    const intro = first; first = false;
+    host.innerHTML = `<svg width="${W}" height="${H}" role="img"${intro ? ' class="intro"' : ""}>${grid}<line class="axis" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>${bars}${labels}${hits}</svg><div class="tooltip" hidden></div>`;
     const tipEl = host.querySelector(".tooltip");
     const svg = host.querySelector("svg");
     svg.addEventListener("mousemove", (e) => {
@@ -335,6 +388,7 @@ async function renderInsights(token) {
   $("#bucket").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-bucket]");
     if (!b || b.disabled) return;
+    activate($("#bucket"), b);
     state.bucket = b.dataset.bucket; saveState(); render();
   });
 }
@@ -459,6 +513,7 @@ async function render({ quiet = false, resetScroll = false } = {}) {
   const token = ++renderToken;
   const title = $("#title");
   if (!quiet && view.childElementCount && FADE_MS) {
+    view.style.minHeight = `${view.offsetHeight}px`;  // no collapse/jump while the page is swapped
     view.classList.add("fading");
     if (title.textContent !== TITLES[state.view]) title.classList.add("fading");
     await sleep(FADE_MS);
@@ -469,19 +524,23 @@ async function render({ quiet = false, resetScroll = false } = {}) {
   title.classList.remove("fading");
   view.classList.toggle("animate", !quiet);  // automatic reloads swap in place without animating
   view.classList.remove("fading");
-  $("#range").style.visibility = state.view === "settings" ? "hidden" : "visible";
+  $("#range").classList.toggle("off", state.view === "settings");
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
-  document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("active", b.dataset.range === state.range));
-  $("#custom").hidden = state.range !== "custom";
+  const rangeSeg = $("#range .seg");
+  rangeSeg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.range === state.range));
+  $("#custom").classList.toggle("open", state.range === "custom");
+  placePill(rangeSeg);
   $("#from").value = state.from; $("#to").value = state.to;
 
   if (state.view !== "settings" && state.range === "custom" && !(state.from && state.to)) {
     view.innerHTML = emptyState("Pick a custom range", "Choose a start and end month above.");
+    settle();
     return;
   }
   if (lookupBusy) {  // never show stats from before the lookup: the cover hides everything
     setCover(true);
     view.innerHTML = "";
+    settle();
     return;
   }
   if (!quiet) view.innerHTML = `<div class="loading-inline"><span class="spinner"></span>Loading…</div>`;
@@ -493,6 +552,14 @@ async function render({ quiet = false, resetScroll = false } = {}) {
   } catch (e) {
     if (token === renderToken) view.innerHTML = emptyState("Couldn't load stats", e.message);
   }
+  if (token === renderToken) settle();
+}
+
+/** After a page is painted: release the height lock, fade in cached covers, place pills. */
+function settle() {
+  view.style.minHeight = "";
+  markLoaded(view);
+  view.querySelectorAll(".seg").forEach((s) => placePill(s, false));
 }
 
 function go(v) { state.view = v; saveState(); render({ resetScroll: true }); }
@@ -546,7 +613,7 @@ function updateLoadingScreen() {
 
 function showProgress(label, done, total) {
   const box = $("#progress");
-  box.hidden = false;
+  reveal(box, true);
   const known = total > 0;
   box.classList.toggle("indeterminate", !known);
   const pct = known ? Math.min(100, Math.round((done / total) * 100)) : null;
@@ -578,13 +645,14 @@ async function pollStatus() {
         showProgress(`${JOB_WORDS[job.kind] || "Working"}: ${job.phase}${job.total ? ` ${job.done.toLocaleString()}/${job.total.toLocaleString()}` : ""}`,
           job.done, job.total);
       } else {
-        $("#progress").hidden = true;
+        reveal($("#progress"), false);
       }
 
       if (lookup.error && !busy) {
-        pill.hidden = false; pill.className = "status error";
+        pill.classList.add("error");
         pill.textContent = `Tag lookup paused: ${lookup.error}`;
-      } else pill.hidden = true;
+        reveal(pill, true);
+      } else reveal(pill, false);
 
       if (jobRan && !job.running) {
         jobRan = false;
@@ -597,7 +665,7 @@ async function pollStatus() {
       if (!job.running && !busy) break;
       await new Promise((r) => setTimeout(r, 700));
     }
-  } catch { $("#progress").hidden = true; }
+  } catch { reveal($("#progress"), false); }
   polling = false;
 }
 
