@@ -321,20 +321,20 @@ a { color: var(--accent); }
 @keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 @keyframes drop-in { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) {
-  .progress-fill, .progress.indeterminate .progress-fill, .ls-logo, .ls-track.indeterminate .progress-fill { animation: none; }
+  .progress-fill, .progress.indeterminate .progress-fill, .ls-track.indeterminate .progress-fill { animation: none; }
+  .cover { transition: none; }
 }
 
-/* ---------------------------------------------------------- loading screen */
-.loading-screen {
-  display: flex; flex-direction: column; align-items: center; text-align: center;
-  padding: 72px 20px 40px; gap: 10px; animation: drop-in .3s ease-out;
+/* ---------------------------------------------------------- loading cover */
+.cover {
+  position: fixed; inset: 0; z-index: 50; background: var(--bg);
+  display: grid; place-items: center; opacity: 0; transition: opacity .28s ease;
 }
-.ls-logo { width: 56px; height: 56px; margin-bottom: 6px; animation: pulse 1.6s ease-in-out infinite; }
+.cover.show { opacity: 1; }
+.cover-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 20px; }
 .ls-label { color: var(--muted); font-size: 14px; }
-.ls-track { width: min(420px, 100%); height: 10px; margin-top: 8px; }
+.ls-track { width: min(420px, 80vw); height: 10px; }
 .ls-track.indeterminate .progress-fill { width: 35% !important; animation: stripes .8s linear infinite, sweep 1.4s ease-in-out infinite; }
-.ls-pct { font-family: var(--serif); font-size: 28px; color: var(--accent-strong); min-height: 42px; font-variant-numeric: tabular-nums; }
-.ls-hint { color: var(--faint); font-size: 12.5px; max-width: 420px; margin: 4px 0 0; }
 .loading-inline {
   display: flex; align-items: center; justify-content: center; gap: 10px; padding: 80px 0;
   color: var(--muted); animation: fade-in .2s .15s both;  /* only visible if loading takes a moment */

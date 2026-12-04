@@ -479,9 +479,9 @@ async function render({ quiet = false, resetScroll = false } = {}) {
     view.innerHTML = emptyState("Pick a custom range", "Choose a start and end month above.");
     return;
   }
-  if (state.view !== "settings" && lookupBusy) {  // never show stats from before the lookup
-    view.innerHTML = loadingScreen();
-    updateLoadingScreen();
+  if (lookupBusy) {  // never show stats from before the lookup: the cover hides everything
+    setCover(true);
+    view.innerHTML = "";
     return;
   }
   if (!quiet) view.innerHTML = `<div class="loading-inline"><span class="spinner"></span>Loading…</div>`;
@@ -519,30 +519,29 @@ let polling = false;
 let lookupBusy = false;
 let lookup = { done: 0, total: 0, current: "" };
 
-function loadingScreen() {
-  return `<div class="loading-screen">
-    <img class="ls-logo" src="/static/logo.svg" alt="">
-    <h2>Getting your stats ready</h2>
-    <div class="ls-label" id="ls-label">Checking for new songs</div>
-    <div class="progress-track ls-track"><div class="progress-fill" id="ls-fill"></div></div>
-    <div class="ls-pct" id="ls-pct"></div>
-    <p class="ls-hint">New songs are looked up on MusicBrainz, Apple and Deezer, a few seconds each, so the services don't block you.
-      Your stats show as soon as this is done.</p>
-  </div>`;
+let coverTimer = null;
+function setCover(on) {
+  const cover = $("#cover");
+  clearTimeout(coverTimer);
+  if (on) {
+    $("#cover-inner").hidden = false;
+    cover.hidden = false;
+    requestAnimationFrame(() => cover.classList.add("show"));
+    updateLoadingScreen();
+  } else if (!cover.hidden) {
+    cover.classList.remove("show");  // fades out, then gets out of the way
+    coverTimer = setTimeout(() => { cover.hidden = true; }, 300);
+  }
 }
 
 function updateLoadingScreen() {
-  const fill = $("#ls-fill");
-  if (!fill) return;
+  if ($("#cover").hidden) return;
   const known = lookup.total > 0;
   const pct = known ? Math.min(100, Math.round((lookup.done / lookup.total) * 100)) : 0;
-  $(".loading-screen .ls-track").classList.toggle("indeterminate", !known);
-  fill.style.width = known ? `${Math.max(pct, 2)}%` : "";
-  $("#ls-pct").textContent = known ? `${pct}%` : "";
+  $("#ls-track").classList.toggle("indeterminate", !known);
+  $("#ls-fill").style.width = known ? `${Math.max(pct, 2)}%` : "";
   $("#ls-label").textContent = known
-    ? `Looking up genres for new songs · ${lookup.done} of ${lookup.total}` : "Checking for new songs";
-  const cur = lookup.current ? lookup.current : "";
-  $("#ls-label").title = cur;
+    ? `Looking up genres for new songs · ${lookup.done} of ${lookup.total} · ${pct}%` : "Checking for new songs";
 }
 
 function showProgress(label, done, total) {
@@ -569,8 +568,8 @@ async function pollStatus() {
       const busy = !!(lookup.running || lookup.starting);
       if (busy !== lookupBusy) {
         lookupBusy = busy;
-        // loading screen on, or fresh stats once the lookup is done (Settings has no stats)
-        if (state.view !== "settings") render();
+        if (!busy) setCover(false);
+        render();  // cover on, or fresh stats once the lookup is done
       }
       updateLoadingScreen();
 
@@ -578,9 +577,6 @@ async function pollStatus() {
         jobRan = true;
         showProgress(`${JOB_WORDS[job.kind] || "Working"}: ${job.phase}${job.total ? ` ${job.done.toLocaleString()}/${job.total.toLocaleString()}` : ""}`,
           job.done, job.total);
-      } else if (busy && state.view === "settings") {
-        showProgress(lookup.total ? `Looking up genres for new songs · ${lookup.done} of ${lookup.total}` : "Checking for new songs",
-          lookup.done, lookup.total);
       } else {
         $("#progress").hidden = true;
       }
@@ -649,6 +645,7 @@ setInterval(updateWhen, 30 * 1000);
     dataVersion = (await api("/api/changes")).version;
   } catch {}
   updateWhen();
+  if (!lookupBusy) setCover(false);  // nothing to wait for: fade the (empty) start cover away
   render();
   pollStatus();
 })();

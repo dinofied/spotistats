@@ -8,6 +8,15 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <!-- Full-window cover while new songs are looked up: just the statement and the bar.
+       Starts shown (empty) so nothing flashes before the app knows whether a lookup runs. -->
+  <div id="cover" class="cover show">
+    <div class="cover-inner" id="cover-inner" hidden>
+      <h2>Getting your stats ready</h2>
+      <div class="progress-track ls-track" id="ls-track"><div class="progress-fill" id="ls-fill"></div></div>
+      <div class="ls-label" id="ls-label"></div>
+    </div>
+  </div>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">
