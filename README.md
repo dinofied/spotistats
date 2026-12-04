@@ -51,8 +51,8 @@ The work is split so the collector stays light and the app never waits on the ne
   after recording it (and every 2 minutes for anything still queued). It only saves their raw
   answers, stopping at the first service that has a genre.
 - **The app** turns those saved answers into genres when it opens, and whenever more arrive.
-  This takes milliseconds, so your stats are complete right away. While songs are still
-  queued the sidebar says "Finding genres for N new songs".
+  This takes milliseconds, so your stats are complete right away. It all happens quietly;
+  click **Update now** to see how many songs are still waiting for genres.
 
 Requests wait in one queue per service, with wide gaps well under each limit: MusicBrainz
 1 every 2 seconds, Apple 10 a minute, Deezer 1 a second. If a service still refuses a

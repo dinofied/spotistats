@@ -648,10 +648,10 @@ document.querySelector(".seg").addEventListener("click", (e) => {
 const JOB_WORDS = { export: "Exporting", import: "Importing" };
 let polling = false;
 let pendingSongs = 0;
-// The "paused" note only shows for a while after "Update now", so the user knows why
-// no new genres came in; otherwise a pause just looks like genres still being found.
-const PAUSE_NOTE_MS = 20 * 1000;
-let pauseNoteUntil = 0, lastStatus = null;
+// Genre lookups run silently. The sidebar note only shows for a while after
+// "Update now", so the user knows why some songs have no genres yet.
+const NOTE_MS = 20 * 1000;
+let noteUntil = 0, lastStatus = null;
 
 function fadeStartCover() {
   const cover = $("#cover");
@@ -673,15 +673,16 @@ function showProgress(label, done, total) {
 function showStatus(s) {
   const pill = $("#status");
   lastStatus = s;
-  if (s.pending && s.paused_min && Date.now() < pauseNoteUntil) {
-    pill.classList.add("error");
-    pill.textContent = `The genre services are busy. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
-  } else if (s.pending) {
-    pill.classList.remove("error");
-    pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;
-  } else {
+  if (!s.pending || Date.now() >= noteUntil) {
     reveal(pill, false);
     return;
+  }
+  if (s.paused_min) {
+    pill.classList.add("error");
+    pill.textContent = `The genre services are busy. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
+  } else {
+    pill.classList.remove("error");
+    pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;
   }
   reveal(pill, true);
 }
@@ -749,9 +750,9 @@ async function update({ manual = false } = {}) {
     if ((manual || changed) && state.view !== "settings") render({ quiet: !manual });
     lastUpdate = Date.now();
     if (manual) {
-      pauseNoteUntil = Date.now() + PAUSE_NOTE_MS;
+      noteUntil = Date.now() + NOTE_MS;
       showStatus(await api("/api/status"));
-      setTimeout(() => lastStatus && showStatus(lastStatus), PAUSE_NOTE_MS + 50);
+      setTimeout(() => lastStatus && showStatus(lastStatus), NOTE_MS + 50);
     }
   } catch {}
   updateWhen();
