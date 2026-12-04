@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                 c = conn()
                 queued, fetched = enrich.queued_count(c), enrich.fetched_count(c)
                 return self.send_json({"job": portable.JOB, "pending": queued + fetched, "fetched": fetched,
-                                       "paused_min": int(enrich.cooldown_left() // 60) + 1 if enrich.cooldown_left() else 0})
+                                       "paused_min": int(enrich.backoff_left() // 60) + 1 if enrich.backoff_left() else 0})
             if path == "/api/history":
                 a, b = self.range_args(q)
                 limit = min(int(q.get("limit", ["100"])[0]), 500)

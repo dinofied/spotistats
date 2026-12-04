@@ -52,11 +52,12 @@ The work is split so the collector stays light and the app never waits on the ne
   This takes milliseconds, so your stats are complete right away. While songs are still
   queued the sidebar says "Finding genres for N new songs".
 
-Each service gets far fewer requests than its limit allows: MusicBrainz at most 1 a second,
-Apple about 17 a minute, Deezer 4 a second. Requests are queued one at a time per service,
-and the time of the last one is kept on disk, so even a restart can't send a burst. If a
-service still asks to slow down, the collector waits as long as it asks and retries. If that keeps happening, lookups pause for 15 minutes. Settings has
-a button to retry songs that found nothing.
+Requests wait in one queue per service, with wide gaps well under each limit: MusicBrainz
+1 every 2 seconds, Apple 10 a minute, Deezer 1 a second. If a service still refuses a
+request, it goes back in line and that service's queue waits longer before trying again:
+whatever the service asks for, else 1, 2, 4, 8... minutes (up to 30). The timers are kept
+on disk, so a restart can't send a burst. Settings has a button to retry songs that
+found nothing.
 
 ## Moving your data to another PC
 

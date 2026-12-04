@@ -12,8 +12,8 @@ Design for lightness:
     never touch the disk;
   * the open listen is saved every flush_seconds and on track change/stop,
     so a crash or shutdown loses at most ~30 s;
-  * genre requests run one song at a time behind enrich.py's rate limiters, and
-    pause for 15 minutes if a service asks us to slow down.
+  * genre requests run one at a time in per-service queues with wide gaps; a
+    refused request is requeued and that service waits longer before the next.
 """
 import asyncio
 import ctypes
@@ -170,11 +170,10 @@ class LookupWorker(threading.Thread):
     """Fetches genre answers for queued songs, in the background.
 
     Wakes every LOOKUP_CHECK_SECONDS, or soon after a new listen is written.
-    enrich.run_fetch does the queueing: one song at a time, every request
-    waits its turn behind that service's rate limiter (kept across restarts),
-    "slow down" replies are retried after the wait the service asks for, and a
-    repeated one pauses all requests for 15 minutes. No genre processing here:
-    the raw answers are saved for the app.
+    enrich.run_fetch does the queueing: one request at a time, each waiting its
+    turn in that service's queue (wide gaps, kept across restarts). A refused
+    request goes back in line and the service's queue waits longer: 1, 2, 4...
+    up to 30 min. No genre processing here: the raw answers are saved for the app.
     """
 
     def __init__(self):
@@ -191,11 +190,9 @@ class LookupWorker(threading.Thread):
             try:
                 with closing(db.connect()) as c:
                     queued = enrich.queued_count(c)
-                if queued and not enrich.cooldown_left():
+                if queued:
                     log.info("fetching genre answers for %d song(s)", queued)
-                    enrich.run_fetch()
-                    if enrich.STATUS.get("error"):
-                        log.info("lookups: %s", enrich.STATUS["error"])
+                    enrich.run_fetch()  # sleeps through any service's wait; that's fine here
             except Exception:
                 log.exception("lookup pass failed")
             if self.wake.wait(LOOKUP_CHECK_SECONDS):

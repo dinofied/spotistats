@@ -658,7 +658,7 @@ function showStatus(s) {
   const pill = $("#status");
   if (s.pending && s.paused_min) {
     pill.classList.add("error");
-    pill.textContent = `Genre lookup paused for ${s.paused_min} min: a music service asked us to slow down.`;
+    pill.textContent = `A music service asked us to slow down. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
   } else if (s.pending) {
     pill.classList.remove("error");
     pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;
