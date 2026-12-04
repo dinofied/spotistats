@@ -72,6 +72,26 @@ start time is skipped, so importing the same file twice changes nothing. Setting
 not included. The file format is described at the top of
 `portable.py`.
 
+## Importing your Spotify history
+
+SpotiStats only sees what the desktop app plays from the day it's installed. To fill in
+everything before that, and plays on your phone or other devices, ask Spotify for your
+history:
+
+1. On [spotify.com](https://www.spotify.com/account/privacy/), open **Account → Privacy →
+   Download your data**.
+2. Tick **Extended streaming history** (every play over the whole life of your account).
+   The plain **Account data** download works too, but only covers the past year.
+3. Spotify emails you a `.zip` when it's ready (this can take a while). In SpotiStats,
+   choose **Settings → Your data → Import data…** and pick that `.zip` (or one of the
+   `.json` files inside it).
+
+Each play comes with the exact time listened, so it counts the same as a recorded one.
+Podcasts, videos and plays shorter than the minimum listen are left out. Plays already
+here are skipped, including ones songCollector recorded on this PC, so you can import
+a newer download later to pick up your phone plays. New songs get their genres looked
+up in the background like any other.
+
 ## Update
 
 ```powershell
@@ -113,6 +133,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | `enrich.py` | genre lookup for new songs (MusicBrainz, Apple, Deezer) |
 | `stats.py` | rankings and insights queries |
 | `portable.py` | export/import of all data as one .zip |
+| `spotify_history.py` | import of Spotify's own listening history download |
 | `server.py` / `app.py` | local web server (127.0.0.1 only) and the app window |
 | `static/` | the interface (plain HTML/CSS/JS); `static/fonts/` holds the bundled Manrope font (SIL Open Font License, see `OFL.txt`) |
 | `build.ps1` | builds the two .exe files with PyInstaller |

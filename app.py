@@ -40,7 +40,7 @@ class DialogApi:
 
         res = webview.windows[0].create_file_dialog(
             webview.FileDialog.OPEN, directory=str(Path.home() / "Documents"),
-            file_types=("SpotiStats export (*.zip)", "All files (*.*)"))
+            file_types=("SpotiStats export or Spotify history (*.zip;*.json)", "All files (*.*)"))
         return res[0] if res else None
 
 

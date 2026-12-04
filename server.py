@@ -162,13 +162,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/export":
                 ok = portable.start_job("export", portable.export_archive, target)
             else:
-                ok = portable.start_job("import", portable.import_archive, target)
+                ok = portable.start_job("import", portable.import_file, target)
             return self.send_json({"ok": ok} if ok else {"error": "another export/import is running"}, 200 if ok else 409)
         if path == "/api/import/upload":  # browser fallback: file sent in the request body
             length = int(self.headers.get("Content-Length", 0))
             if not 0 < length <= 2_000_000_000:
                 return self.send_json({"error": "empty or too large"}, 400)
-            tmp = Path(tempfile.mkdtemp()) / "upload.zip"
+            tmp = Path(tempfile.mkdtemp()) / "upload"  # an export .zip, or Spotify history (.zip/.json)
             with open(tmp, "wb") as f:
                 remaining = length
                 while remaining:
@@ -179,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
                     remaining -= len(chunk)
             def import_then_delete(p):
                 try:
-                    return portable.import_archive(p)
+                    return portable.import_file(p)
                 finally:
                     Path(p).unlink(missing_ok=True)
 

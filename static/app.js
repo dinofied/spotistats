@@ -493,10 +493,13 @@ async function renderSettings(token) {
       <p>Export saves every listen, song, tag and cover to one .zip file. Import it on another PC running SpotiStats
         to get the same stats there. Importing merges: listens already present are skipped, so importing twice is safe.
         Settings are not included.</p>
+      <p>Import also takes your listening history from Spotify, from every device and as far back as your
+        account goes: on spotify.com open <b>Account → Privacy → Download your data</b>, request
+        <b>Extended streaming history</b>, and import the .zip Spotify emails you. Listens already here are skipped.</p>
       <div class="actions">
         <button class="btn" id="export">Export data…</button>
         <button class="btn" id="import">Import data…</button>
-        <input type="file" id="import-file" accept=".zip" hidden>
+        <input type="file" id="import-file" accept=".zip,.json" hidden>
       </div>
       <div class="result" id="data-result"></div>
     </div>
@@ -531,6 +534,7 @@ async function renderSettings(token) {
     const res = await fetch(path, { method: "POST", headers, body });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) { showResult(null, out.error || `Failed (${res.status})`); return; }
+    jobRan = true; jobSince = Date.now() / 1000 - 2;
     pollStatus();
   };
   $("#export").onclick = async () => {
@@ -545,7 +549,7 @@ async function renderSettings(token) {
   };
   $("#import-file").onchange = (e) => {
     const f = e.target.files[0];
-    if (f) startJob("/api/import/upload", f, { "Content-Type": "application/zip" });
+    if (f) startJob("/api/import/upload", f, { "Content-Type": "application/octet-stream" });
     e.target.value = "";
   };
 }
@@ -558,6 +562,12 @@ function showResult(job, error) {
   if (job.kind === "export") {
     el.className = "result ok";
     el.textContent = `Exported ${plural(r.listens || 0, "listen")}, ${plural(r.tracks || 0, "song")} and ${plural(r.covers || 0, "cover")}.`;
+  } else if (r.spotify) {
+    el.className = "result ok";
+    el.textContent = `Imported ${plural(r.listens_added, "listen")} from your Spotify history` +
+      (r.listens_skipped ? ` (${plural(r.listens_skipped, "listen")} already here)` : "") +
+      `, ${plural(r.tracks_added, "new song")}.` +
+      (r.too_short ? ` ${plural(r.too_short, "play")} shorter than the minimum listen left out.` : "");
   } else {
     el.className = "result ok";
     el.textContent = `Imported ${plural(r.listens_added || 0, "new listen")}` +
@@ -647,6 +657,8 @@ document.querySelector(".seg").addEventListener("click", (e) => {
 // network: the stats show at once and refresh quietly as genres come in.
 const JOB_WORDS = { export: "Exporting", import: "Importing" };
 let polling = false;
+let jobRan = false, jobSince = 0;  // an export/import was started (and when); small ones finish at once
+let wakePoll = null;  // cuts the polling loop's wait short
 let pendingSongs = 0;
 // Genre lookups run silently. The sidebar note only shows for a while after
 // "Update now", so the user knows why some songs have no genres yet.
@@ -688,9 +700,8 @@ function showStatus(s) {
 }
 
 async function pollStatus() {
-  if (polling) return;
+  if (polling) { wakePoll?.(); return; }
   polling = true;
-  let jobRan = false;
   try {
     for (;;) {
       let s = await api("/api/status");
@@ -711,17 +722,17 @@ async function pollStatus() {
         reveal($("#progress"), false);
       }
 
-      if (jobRan && !job.running) {
+      if (jobRan && !job.running && (job.finished_at || 0) >= jobSince) {
         jobRan = false;
+        const imported = job.kind === "import" && !job.error;
+        if (imported) await render({ quiet: true });  // show the new listens (before the result, which a re-render would clear)
         showResult(job, job.error);
-        if (job.kind === "import" && !job.error) {
-          render({ quiet: true });  // imported songs without genres are queued for the collector
-          continue;
-        }
+        if (imported) continue;  // imported songs without genres are queued for the collector
       }
-      if (!job.running && !pendingSongs) break;
+      if (!job.running && !pendingSongs && !jobRan) break;
       // Jobs are watched closely; lookups take seconds per song, and a paused service minutes.
-      await new Promise((r) => setTimeout(r, job.running ? 700 : s.paused_min ? 60000 : 5000));
+      await new Promise((r) => { wakePoll = r; setTimeout(r, job.running || jobRan ? 700 : s.paused_min ? 60000 : 5000); });
+      wakePoll = null;
     }
   } catch { reveal($("#progress"), false); }
   polling = false;

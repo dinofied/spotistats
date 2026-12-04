@@ -20,6 +20,8 @@ Archive layout (format "spotistats-export", version 1):
   started_at  = Unix time in seconds (UTC); ms_listened = milliseconds actually played.
   Indices point into the lists above (0-based). Settings are NOT exported.
 
+import_file also accepts Spotify's own listening history (see spotify_history.py).
+
 Importing MERGES into the current data: artists/albums/songs are matched by
 name, listens already present (same song + same start time) are skipped, so
 importing the same file twice changes nothing. Looked-up tags and covers in
@@ -120,12 +122,22 @@ def export_archive(path, conn=None):
 
 # ------------------------------------------------------------------ import
 
+def import_file(source, conn=None):
+    """Import a SpotiStats export, or Spotify's own listening history (told apart by content)."""
+    import spotify_history
+
+    items = spotify_history.read(source)
+    if items is not None:
+        return spotify_history.import_history(items, conn)
+    return import_archive(source, conn)
+
+
 def _read(source):
     z = zipfile.ZipFile(source)
     try:
         manifest = json.loads(z.read("manifest.json"))
     except (KeyError, ValueError):
-        raise ImportError_("This isn't a SpotiStats export (manifest.json missing).")
+        raise ImportError_("This isn't a SpotiStats export or Spotify listening history.")
     if manifest.get("format") != FORMAT:
         raise ImportError_("This isn't a SpotiStats export.")
     if int(manifest.get("version", 0)) > VERSION:
@@ -252,7 +264,7 @@ def start_job(kind, fn, *args):
         except ImportError_ as e:
             JOB["error"] = str(e)
         except (zipfile.BadZipFile, ValueError, KeyError, IndexError, TypeError):
-            JOB["error"] = "The file is damaged or not a SpotiStats export."
+            JOB["error"] = "The file is damaged, or isn't a SpotiStats export or Spotify listening history."
         except Exception as e:
             JOB["error"] = f"{type(e).__name__}: {e}"
         finally:
