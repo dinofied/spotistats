@@ -19,6 +19,7 @@ import portable
 import stats
 
 STATIC = Path(__file__).parent / "static"
+mimetypes.add_type("font/woff2", ".woff2")  # Windows' registry may not know it
 _local = threading.local()
 
 
@@ -121,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(db.COVERS_DIR / m.group(1), cache=True)
             if path == "/":
                 return self.send_file(STATIC / "index.html")
-            m = re.fullmatch(r"/static/([\w.-]+)", path)
+            m = re.fullmatch(r"/static/((?:fonts/)?[\w.-]+)", path)
             if m:
                 return self.send_file(STATIC / m.group(1))
             self.send_error(404)

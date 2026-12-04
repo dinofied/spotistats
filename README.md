@@ -101,6 +101,6 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | `stats.py` | rankings and insights queries |
 | `portable.py` | export/import of all data as one .zip |
 | `server.py` / `app.py` | local web server (127.0.0.1 only) and the app window |
-| `static/` | the interface (plain HTML/CSS/JS) |
+| `static/` | the interface (plain HTML/CSS/JS); `static/fonts/` holds the bundled Manrope font (SIL Open Font License, see `OFL.txt`) |
 | `build.ps1` | builds the two .exe files with PyInstaller |
 | `make_icon.py` | redraws the logo and icon |
