@@ -291,6 +291,9 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   color: var(--accent-strong); margin: 4px 0 6px;
 }
 .hero-sub { color: var(--muted); font-size: 15px; }
+.hero-part { white-space: nowrap; }
+.hero-part + .hero-part { margin-left: .22em; }
+.hero-unit { font-size: .42em; font-weight: 600; letter-spacing: 0; margin-left: .18em; color: var(--accent); }
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: var(--gap); }
 .tiles .value { font-size: 24px; }
 .tiles .of { font-family: var(--sans); font-size: 13px; color: var(--muted); }

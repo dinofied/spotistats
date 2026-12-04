@@ -334,10 +334,12 @@ async function renderInsights(token) {
     view.innerHTML = emptyState("No listening data for this period", "Play something on Spotify, or pick a different time range.");
     return;
   }
-  const hours = d.total_ms / 3600000;
-  const headline = hours >= 1 ? `${Math.round(hours).toLocaleString()} hours` : fmtTime(d.total_ms);
-  const dayEquiv = d.total_ms / 86400000;
-  const equiv = dayEquiv >= 1 ? `That's ${dayEquiv.toFixed(1)} days of nonstop music` : `That's ${Math.round(d.total_ms / 60000)} minutes of music`;
+  // "7 days 20 hours 32 minutes": whole units only, empty ones left out.
+  const totalMin = Math.floor(d.total_ms / 60000);
+  const parts = [[Math.floor(totalMin / 1440), "day"], [Math.floor(totalMin / 60) % 24, "hour"], [totalMin % 60, "minute"]]
+    .filter(([n]) => n > 0)
+    .map(([n, unit]) => `<span class="hero-part">${n.toLocaleString()}<span class="hero-unit">${n === 1 ? unit : unit + "s"}</span></span>`);
+  const headline = parts.length ? parts.join(" ") : `<span class="hero-part">0<span class="hero-unit">minutes</span></span>`;
   const tiles = [
     ["Per day on average", fmtTime(d.avg_ms_per_day)],
     ["Days you listened", `${d.active_days} <span class="of">of ${d.range_days}</span>`],
@@ -359,7 +361,7 @@ async function renderInsights(token) {
     <div class="hero">
       <div class="hero-kicker">You listened to</div>
       <div class="hero-number">${headline}</div>
-      <div class="hero-sub">of music ${esc(rangeWords())}. ${equiv}.</div>
+      <div class="hero-sub">of music ${esc(rangeWords())}.</div>
     </div>
     <div class="tiles">${tiles.map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("")}</div>
     <ul class="facts">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>
