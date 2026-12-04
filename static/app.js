@@ -509,13 +509,15 @@ let renderToken = 0;
 const FADE_MS = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 140;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function render({ quiet = false, resetScroll = false } = {}) {
+async function render({ quiet = false, resetScroll = false, tabSwitch = false } = {}) {
   const token = ++renderToken;
-  const title = $("#title");
+  const title = $("#title"), range = $("#range");
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
   if (!quiet && view.childElementCount && FADE_MS) {
     view.style.minHeight = `${view.offsetHeight}px`;  // no collapse/jump while the page is swapped
     view.classList.add("fading");
     if (title.textContent !== TITLES[state.view]) title.classList.add("fading");
+    if (tabSwitch) range.classList.add("fading");  // the date selector goes out and comes back with the page
     await sleep(FADE_MS);
     if (token !== renderToken) return;  // another switch started meanwhile
   }
@@ -524,8 +526,8 @@ async function render({ quiet = false, resetScroll = false } = {}) {
   title.classList.remove("fading");
   view.classList.toggle("animate", !quiet);  // automatic reloads swap in place without animating
   view.classList.remove("fading");
-  $("#range").classList.toggle("off", state.view === "settings");
-  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
+  range.classList.toggle("off", state.view === "settings");
+  range.classList.remove("fading");
   const rangeSeg = $("#range .seg");
   rangeSeg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.range === state.range));
   $("#custom").classList.toggle("open", state.range === "custom");
@@ -562,7 +564,7 @@ function settle() {
   view.querySelectorAll(".seg").forEach((s) => placePill(s, false));
 }
 
-function go(v) { state.view = v; saveState(); render({ resetScroll: true }); }
+function go(v) { state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true }); }
 
 $("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) go(b.dataset.view); });
 view.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(b.dataset.go); });

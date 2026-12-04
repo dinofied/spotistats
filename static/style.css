@@ -140,8 +140,10 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
   transition: max-width .3s ease, opacity .2s ease, margin-left .3s ease;
 }
 .custom.open { max-width: 340px; opacity: 1; margin-left: 0; pointer-events: auto; }
-.range { transition: opacity .2s ease; }
-.range.off { opacity: 0; pointer-events: none; }
+/* The date selector fades with the page on tab switches: out with the old page, in with the new. */
+.range { transition: opacity .26s ease-out, transform .26s ease-out; }
+.range.fading, .range.off { opacity: 0; pointer-events: none; transition-duration: .14s; transition-timing-function: ease; }
+.range.fading { transform: translateY(-3px); }
 .custom input {
   background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px;
 }
@@ -155,8 +157,8 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
 .view.animate > :nth-child(3) { animation-delay: .06s; }
 .view.animate > :nth-child(n+4) { animation-delay: .09s; }
 .view > .loading-inline { animation: fade-in .2s .25s both; }  /* only shows if loading is slow */
-#title { transition: opacity .14s ease; }
-#title.fading { opacity: 0; }
+#title { transition: opacity .26s ease-out; }
+#title.fading { opacity: 0; transition-duration: .14s; }
 nav button, .seg button, .update-btn, .link, .btn { transition: background-color .15s ease, color .15s ease, box-shadow .15s ease; }
 @keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) {
