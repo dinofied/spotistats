@@ -38,6 +38,21 @@ add a key, [Last.fm](https://www.last.fm/api/account/create) (free for personal 
 Paste the key in the app under **Settings**. New songs are looked up each time the
 app opens: first the song's own tags, then its album's, then its artist's.
 
+Lookups take about 10 seconds per new song, because SpotiStats stays well under
+the services' limits: MusicBrainz at most 1 request a second, Last.fm 4 a second, and only one
+lookup run per PC even with several windows open. If a service still asks it to slow
+down, it waits as long as the service asks and retries. If that keeps
+happening, lookups pause for 15 minutes. A progress bar shows while lookups run.
+
+## Moving your data to another PC
+
+**Settings → Your data → Export data…** saves everything (listens, songs, tags,
+covers) to one `.zip`. On the other PC, install SpotiStats and use **Import data…**.
+Importing merges with what's already there. A listen of the same song at the same
+start time is skipped, so importing the same file twice changes nothing. Settings and
+your Last.fm key are not included. The file format is described at the top of
+`portable.py`.
+
 ## Update
 
 ```powershell
@@ -78,6 +93,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | `songCollector.py` | reads Spotify's now-playing info from Windows, writes listens to SQLite |
 | `enrich.py` | MusicBrainz + Last.fm tag lookup for new songs |
 | `stats.py` | rankings and insights queries |
+| `portable.py` | export/import of all data as one .zip |
 | `server.py` / `app.py` | local web server (127.0.0.1 only) and the app window |
 | `static/` | the interface (plain HTML/CSS/JS) |
 | `build.ps1` | builds the two .exe files with PyInstaller |

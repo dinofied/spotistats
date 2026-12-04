@@ -33,6 +33,37 @@ class LookupError_(Exception):
     """Network/service problem: stop and retry on the next run."""
 
 
+class RateLimited(LookupError_):
+    """A service told us to slow down and retries didn't help: pause all lookups."""
+
+
+COOLDOWN_SECONDS = 15 * 60
+COOLDOWN_FILE = db.DATA_DIR / "lookup_cooldown"
+
+
+def cooldown_left():
+    """Seconds until lookups may run again after being rate limited (0 = now)."""
+    try:
+        return max(0, float(COOLDOWN_FILE.read_text()) - time.time())
+    except (OSError, ValueError):
+        return 0
+
+
+def _start_cooldown():
+    try:
+        COOLDOWN_FILE.write_text(str(time.time() + COOLDOWN_SECONDS))
+    except OSError:
+        pass
+
+
+def _retry_after(err, attempt):
+    """Wait time for a 429/503: the server's Retry-After if given, else 2, 4, 8 s."""
+    try:
+        return min(120.0, max(1.0, float(err.headers.get("Retry-After"))))
+    except (TypeError, ValueError, AttributeError):
+        return 2 ** attempt * 2
+
+
 class RateLimiter:
     def __init__(self, interval):
         self.interval = interval
@@ -61,7 +92,12 @@ def get_json(url, limiter):
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
-            if e.code in (429, 503, 502, 500) and attempt < 3:
+            if e.code in (429, 503):  # "slow down" (MusicBrainz uses 503, Last.fm 429)
+                if attempt < 3:
+                    time.sleep(_retry_after(e, attempt))
+                    continue
+                raise RateLimited(f"{urllib.parse.urlsplit(url).netloc} asked us to slow down") from e
+            if e.code in (500, 502, 504) and attempt < 3:
                 time.sleep(2 ** attempt * 2)
                 continue
             try:  # Last.fm reports "not found" as JSON errors with HTTP 4xx
@@ -148,7 +184,15 @@ def _lfm(method, key, **params):
     if not key:
         return {}
     qs = urllib.parse.urlencode({"method": method, "api_key": key, "format": "json", "autocorrect": 1, **params})
-    data = get_json(f"{LFM_ROOT}?{qs}", LFM_LIMIT) or {}
+    for attempt in range(4):
+        data = get_json(f"{LFM_ROOT}?{qs}", LFM_LIMIT) or {}
+        # 29 = rate limit exceeded; 11/16 = service temporarily unavailable
+        if data.get("error") in (29, 11, 16):
+            if attempt < 3:
+                time.sleep(2 ** attempt * 2)
+                continue
+            raise RateLimited("Last.fm asked us to slow down")
+        break
     if "error" in data:
         if data["error"] in (10, 26):  # invalid / suspended API key
             raise LookupError_(f"Last.fm: {data.get('message', 'API key problem')}")
@@ -289,9 +333,37 @@ def process_track(conn, pool, cfg, t):
     return source, tags
 
 
+def _machine_lock():
+    """Named mutex so only one lookup run happens on this PC, even with two app
+    windows open (two runs would double the request rate). Returns a handle or None."""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    handle = k32.CreateMutexW(None, False, "Local\\SpotiStatsLookups")
+    if handle and k32.WaitForSingleObject(handle, 0) in (0, 0x80):  # acquired / abandoned
+        return handle
+    if handle:
+        k32.CloseHandle(handle)
+    return None
+
+
+def _machine_unlock(handle):
+    import ctypes
+    ctypes.windll.kernel32.ReleaseMutex(handle)
+    ctypes.windll.kernel32.CloseHandle(handle)
+
+
 def run_enrichment():
     """Process every unprocessed song. Safe to call repeatedly; one run at a time."""
     if not _run_lock.acquire(blocking=False):
+        return
+    wait = cooldown_left()
+    if wait:
+        STATUS.update(error=f"Paused after the music services asked us to slow down. Retrying in {int(wait // 60) + 1} min.")
+        _run_lock.release()
+        return
+    machine = _machine_lock()
+    if machine is None:  # another SpotiStats window is already looking up
+        _run_lock.release()
         return
     STATUS.update(running=True, done=0, total=0, current="", error="")
     conn = db.connect()
@@ -310,6 +382,10 @@ def run_enrichment():
                 source, tags = process_track(conn, pool, cfg, t)
                 log.info("%s - %s -> %s %s", t["artist"], t["title"], source, [n for n, _ in tags])
                 STATUS["done"] += 1
+    except RateLimited as e:
+        _start_cooldown()
+        STATUS["error"] = f"{e}. Lookups paused for {COOLDOWN_SECONDS // 60} min."
+        log.warning("rate limited, cooling down: %s", e)
     except LookupError_ as e:
         STATUS["error"] = str(e)
         log.warning("lookup stopped: %s", e)
@@ -319,6 +395,7 @@ def run_enrichment():
     finally:
         conn.close()
         STATUS.update(running=False, current="", finished_at=time.time())
+        _machine_unlock(machine)
         _run_lock.release()
 
 

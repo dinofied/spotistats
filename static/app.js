@@ -355,6 +355,18 @@ async function renderSettings() {
       <button class="btn" id="refresh">Look up new songs now</button>
       <span class="saved" id="saved"></span>
     </div>
+    <div class="card data-card">
+      <h2>Your data</h2>
+      <p>Export saves every listen, song, tag and cover to one .zip file. Import it on another PC running SpotiStats
+        to get the same stats there. Importing merges: listens already present are skipped, so importing twice is safe.
+        Settings and your API key are not included.</p>
+      <div class="actions">
+        <button class="btn" id="export">Export data…</button>
+        <button class="btn" id="import">Import data…</button>
+        <input type="file" id="import-file" accept=".zip" hidden>
+      </div>
+      <div class="result" id="data-result"></div>
+    </div>
   </div>`;
 
   $("#save").onclick = async () => {
@@ -372,6 +384,47 @@ async function renderSettings() {
     setTimeout(() => { const el = $("#saved"); if (el) el.textContent = ""; }, 2500);
   };
   $("#refresh").onclick = async () => { await api("/api/refresh", { method: "POST" }); pollStatus(); };
+
+  // Native file dialogs inside the app window; plain download/upload in a browser.
+  const native = window.pywebview?.api;
+  const startJob = async (path, body, headers) => {
+    $("#data-result").className = "result"; $("#data-result").textContent = "";
+    const res = await fetch(path, { method: "POST", headers, body });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) { showResult(null, out.error || `Failed (${res.status})`); return; }
+    pollStatus();
+  };
+  $("#export").onclick = async () => {
+    if (!native) { location.href = "/api/export/download"; return; }
+    const path = await native.choose_export_path();
+    if (path) startJob("/api/export", JSON.stringify({ path }), { "Content-Type": "application/json" });
+  };
+  $("#import").onclick = async () => {
+    if (!native) { $("#import-file").click(); return; }
+    const path = await native.choose_import_path();
+    if (path) startJob("/api/import", JSON.stringify({ path }), { "Content-Type": "application/json" });
+  };
+  $("#import-file").onchange = (e) => {
+    const f = e.target.files[0];
+    if (f) startJob("/api/import/upload", f, { "Content-Type": "application/zip" });
+    e.target.value = "";
+  };
+}
+
+function showResult(job, error) {
+  const el = $("#data-result");
+  if (!el) return;
+  if (error) { el.className = "result error"; el.textContent = error; return; }
+  const r = job.result || {};
+  if (job.kind === "export") {
+    el.className = "result ok";
+    el.textContent = `Exported ${plural(r.listens || 0, "listen")}, ${plural(r.tracks || 0, "song")} and ${plural(r.covers || 0, "cover")}.`;
+  } else {
+    el.className = "result ok";
+    el.textContent = `Imported ${plural(r.listens_added || 0, "new listen")}` +
+      (r.listens_skipped ? ` (${plural(r.listens_skipped, "duplicate")} skipped)` : "") +
+      `, ${plural(r.tracks_added || 0, "new song")}, ${plural(r.covers_added || 0, "cover")}.`;
+  }
 }
 
 // ---------------------------------------------------------------- routing
@@ -418,31 +471,65 @@ document.querySelector(".seg").addEventListener("click", (e) => {
   state.from = $("#from").value; state.to = $("#to").value; saveState(); render();
 }));
 
-// ------------------------------------------------------ lookup status pill
+// ------------------------------------------- progress banner + status pill
+const JOB_WORDS = { export: "Exporting", import: "Importing" };
 let polling = false;
+
+function showProgress(label, done, total) {
+  const box = $("#progress");
+  box.hidden = false;
+  const known = total > 0;
+  box.classList.toggle("indeterminate", !known);
+  const pct = known ? Math.min(100, Math.round((done / total) * 100)) : null;
+  $("#progress-label").textContent = label;
+  $("#progress-pct").textContent = known ? `${pct}%` : "";
+  $("#progress-fill").style.width = known ? `${Math.max(pct, 2)}%` : "";
+}
+
 async function pollStatus() {
   if (polling) return;
   polling = true;
-  const el = $("#status");
-  let wasRunning = false;
+  const pill = $("#status");
+  let lookupRan = false, jobRan = false;
   try {
     for (;;) {
-      const s = await api("/api/status");
-      if (s.running) {
-        wasRunning = true;
-        el.hidden = false; el.className = "status";
-        el.innerHTML = `<span class="spinner"></span><span>Looking up tags ${s.done}/${s.total}</span>`;
+      const { lookup, job } = await api("/api/status");
+      if (job.running) {
+        jobRan = true;
+        showProgress(`${JOB_WORDS[job.kind] || "Working"}: ${job.phase}${job.total ? ` ${job.done.toLocaleString()}/${job.total.toLocaleString()}` : ""}`,
+          job.done, job.total);
+      } else if (lookup.running) {
+        lookupRan = true;
+        const label = lookup.total
+          ? `Looking up tags for new songs · ${lookup.done}/${lookup.total}${lookup.current ? ` · ${lookup.current}` : ""}`
+          : "Checking for new songs";
+        showProgress(label, lookup.done, lookup.total);
       } else {
-        if (s.error) {
-          el.hidden = false; el.className = "status error";
-          el.textContent = `Tag lookup paused: ${s.error}`;
-        } else el.hidden = true;
-        if (wasRunning && state.view !== "settings") render();
+        $("#progress").hidden = true;
+      }
+
+      if (lookup.error && !lookup.running) {
+        pill.hidden = false; pill.className = "status error";
+        pill.textContent = `Tag lookup paused: ${lookup.error}`;
+      } else pill.hidden = true;
+
+      if (jobRan && !job.running) {
+        jobRan = false;
+        showResult(job, job.error);
+        if (job.kind === "import" && !job.error) {
+          await api("/api/refresh", { method: "POST" });  // look up any imported songs without tags
+          if (state.view !== "settings") render();
+          await new Promise((r) => setTimeout(r, 400));  // let the lookup thread start
+          continue;
+        }
+      }
+      if (!job.running && !lookup.running) {
+        if (lookupRan && state.view !== "settings") render();
         break;
       }
-      await new Promise((r) => setTimeout(r, 1500));
+      await new Promise((r) => setTimeout(r, 700));
     }
-  } catch { el.hidden = true; }
+  } catch { $("#progress").hidden = true; }
   polling = false;
 }
 

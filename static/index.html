@@ -50,6 +50,10 @@
             <input type="month" id="to" aria-label="To month">
           </div>
         </div>
+        <div id="progress" class="progress" hidden role="status" aria-live="polite">
+          <div class="progress-text"><span id="progress-label"></span><span id="progress-pct"></span></div>
+          <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+        </div>
       </header>
       <section id="view" class="view"></section>
     </main>

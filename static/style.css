@@ -264,6 +264,39 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
 .saved { color: var(--accent); font-size: 13px; }
 a { color: var(--accent); }
 
+/* -------------------------------------------------------- progress banner */
+.progress {
+  width: min(560px, 100%); padding: 10px 14px 12px; text-align: left;
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
+  animation: drop-in .25s ease-out;
+}
+.progress-text { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.progress-text #progress-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress-text #progress-pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent-strong); }
+.progress-track { height: 8px; border-radius: 99px; background: var(--accent-soft); overflow: hidden; }
+.progress-fill {
+  height: 100%; width: 0; border-radius: 99px; background-color: var(--accent);
+  background-image: linear-gradient(45deg, rgba(255,255,255,.22) 25%, transparent 25%, transparent 50%,
+    rgba(255,255,255,.22) 50%, rgba(255,255,255,.22) 75%, transparent 75%);
+  background-size: 16px 16px;
+  animation: stripes .8s linear infinite;
+  transition: width .6s ease;
+}
+.progress.indeterminate .progress-fill { width: 35% !important; animation: stripes .8s linear infinite, sweep 1.4s ease-in-out infinite; }
+@keyframes stripes { to { background-position: 16px 0; } }
+@keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill, .progress.indeterminate .progress-fill { animation: none; }
+}
+
+/* ------------------------------------------------------------- data card */
+.data-card { display: grid; gap: 10px; }
+.data-card p { margin: 0; color: var(--muted); font-size: 13px; }
+.result { font-size: 13px; }
+.result.error { color: #b3261e; }
+.result.ok { color: var(--accent-strong); }
+
 @media (max-width: 900px) {
   .summary, .tiles { grid-template-columns: repeat(2, 1fr); }
 }

@@ -6,6 +6,7 @@ import json
 import logging
 import mimetypes
 import re
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import db
 import enrich
+import portable
 import stats
 
 STATIC = Path(__file__).parent / "static"
@@ -91,7 +93,19 @@ class Handler(BaseHTTPRequestHandler):
                     "items": stats.TOP[m.group(1)](c, a, b, limit, offset),
                 })
             if path == "/api/status":
-                return self.send_json(enrich.STATUS)
+                return self.send_json({"lookup": enrich.STATUS, "job": portable.JOB})
+            if path == "/api/export/download":  # browser fallback: plain download
+                tmp = Path(tempfile.mkdtemp()) / portable.default_filename()
+                portable.export_archive(tmp)
+                data = tmp.read_bytes()
+                tmp.unlink()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{tmp.name}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path == "/api/settings":
                 cfg = db.load_config()
                 return self.send_json({k: cfg[k] for k in SETTINGS_KEYS})
@@ -110,15 +124,50 @@ class Handler(BaseHTTPRequestHandler):
             logging.getLogger("server").exception("GET %s failed", self.path)
             self.send_json({"error": str(e)}, 500)
 
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", 0))
+        return json.loads(self.rfile.read(length) or b"{}")
+
     def do_POST(self):
         path = urlsplit(self.path).path
         if path == "/api/refresh":
             enrich.start_background()
             return self.send_json({"ok": True})
+        if path in ("/api/export", "/api/import"):  # path chosen in the app's native file dialog
+            target = str(self.read_json().get("path") or "")
+            if not target:
+                return self.send_json({"error": "no file chosen"}, 400)
+            if path == "/api/export":
+                ok = portable.start_job("export", portable.export_archive, target)
+            else:
+                ok = portable.start_job("import", portable.import_archive, target)
+            return self.send_json({"ok": ok} if ok else {"error": "another export/import is running"}, 200 if ok else 409)
+        if path == "/api/import/upload":  # browser fallback: file sent in the request body
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 2_000_000_000:
+                return self.send_json({"error": "empty or too large"}, 400)
+            tmp = Path(tempfile.mkdtemp()) / "upload.zip"
+            with open(tmp, "wb") as f:
+                remaining = length
+                while remaining:
+                    chunk = self.rfile.read(min(1 << 20, remaining))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    remaining -= len(chunk)
+            def import_then_delete(p):
+                try:
+                    return portable.import_archive(p)
+                finally:
+                    Path(p).unlink(missing_ok=True)
+
+            ok = portable.start_job("import", import_then_delete, str(tmp))
+            if not ok:
+                tmp.unlink(missing_ok=True)
+            return self.send_json({"ok": ok} if ok else {"error": "another export/import is running"}, 200 if ok else 409)
         if path == "/api/settings":
             try:
-                length = int(self.headers.get("Content-Length", 0))
-                incoming = json.loads(self.rfile.read(length) or b"{}")
+                incoming = self.read_json()
                 cfg = db.load_config()
                 for k in SETTINGS_KEYS & incoming.keys():
                     cfg[k] = incoming[k]

@@ -18,6 +18,31 @@ import server
 ICON = Path(__file__).parent / "static" / "icon.ico"
 
 
+class DialogApi:
+    """Native file dialogs for the page (window.pywebview.api.*). Only picks
+    paths; the export/import itself runs through the server."""
+
+    def choose_export_path(self):
+        import webview
+        import portable
+
+        res = webview.windows[0].create_file_dialog(
+            webview.FileDialog.SAVE, directory=str(Path.home() / "Documents"),
+            save_filename=portable.default_filename(), file_types=("SpotiStats export (*.zip)",))
+        path = (res[0] if isinstance(res, (list, tuple)) else res) if res else None
+        if path and not str(path).lower().endswith(".zip"):
+            path = f"{path}.zip"
+        return path
+
+    def choose_import_path(self):
+        import webview
+
+        res = webview.windows[0].create_file_dialog(
+            webview.FileDialog.OPEN, directory=str(Path.home() / "Documents"),
+            file_types=("SpotiStats export (*.zip)", "All files (*.*)"))
+        return res[0] if res else None
+
+
 def main():
     db.ensure_dirs()
     logging.basicConfig(
@@ -42,7 +67,8 @@ def main():
 
             # Own taskbar identity, so Windows shows our icon instead of Python's.
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SpotiStats.App")
-            webview.create_window("SpotiStats", url, width=1240, height=860, min_size=(820, 560))
+            webview.create_window("SpotiStats", url, width=1240, height=860, min_size=(820, 560),
+                                  js_api=DialogApi())
             webview.start(icon=str(ICON))
             srv.shutdown()
             return
