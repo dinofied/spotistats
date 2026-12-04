@@ -1,7 +1,6 @@
 "use strict";
 
-const TITLES = { insights: "Insights", home: "Home", songs: "Songs", artists: "Artists", genres: "Genres", settings: "Settings" };
-const NARROW = new Set(["insights", "home", "settings"]);
+const TITLES = { home: "Home", insights: "Insights", songs: "Songs", artists: "Artists", genres: "Genres", settings: "Settings" };
 const PAGE = 100;
 
 const state = loadState();
@@ -102,8 +101,9 @@ function podium(kind, items) {
   </div>`;
 }
 
-async function renderHome() {
+async function renderHome(token) {
   const d = await api(`/api/home?${rangeQuery()}`);
+  if (token !== renderToken) return;
   if (!d.summary.plays) {
     view.innerHTML = emptyState("No listening data for this period",
       "Play something on Spotify, or pick a different time range.");
@@ -128,8 +128,9 @@ function rowHtml(it, idx, kind, max) {
   </div>`;
 }
 
-async function renderList(kind) {
+async function renderList(kind, token) {
   const d = await api(`/api/top/${kind}?${rangeQuery()}&limit=${PAGE}&offset=0`);
+  if (token !== renderToken) return;
   if (!d.items.length) {
     const extra = kind === "genres" && d.summary.plays
       ? "Your songs in this period have no tags yet. They are looked up when the app opens."
@@ -187,10 +188,15 @@ function bucketLabel(t, bucket, short) {
 function durationTicks(max) {
   const hourMode = max >= 2 * 3600000;
   const unit = hourMode ? 3600000 : 60000;
-  const raw = Math.max(max / unit / 3, 1e-9);
-  const pow = 10 ** Math.floor(Math.log10(raw));
-  const step = ([1, 2, 2.5, 5, 10].find((m) => m * pow >= raw) || 10) * pow;
-  return { step: step * unit, fmt: (v) => `${+(v / unit).toFixed(2)}${hourMode ? "h" : "m"}` };
+  const raw = Math.max(max / unit / 4, 1e-9);
+  let step;
+  if (hourMode) {
+    const pow = 10 ** Math.floor(Math.log10(raw));
+    step = ([1, 2, 5, 10].find((m) => m * pow >= raw) || 10) * pow;
+  } else {
+    step = [1, 2, 5, 10, 15, 30, 60].find((m) => m >= raw) || 60;
+  }
+  return { step: step * unit, fmt: (v) => `${Math.round(v / unit)}${hourMode ? "h" : "m"}` };
 }
 
 /** Single-series bar chart (SVG): thin bars, 4px rounded data ends, 2px gaps, hover tooltip. */
@@ -246,19 +252,16 @@ function barChart(host, points, { height = 190, labelEvery = 1, xLabel, tip }) {
   new ResizeObserver(() => { if (host.isConnected) draw(); }).observe(host);
 }
 
-function chartCard(id, title, sub, controls, rows) {
+function chartCard(id, title, sub, controls) {
   return `<div class="card chart-card">
     <div class="card-head"><div><h2>${esc(title)}</h2>${sub ? `<div class="chart-sub">${esc(sub)}</div>` : ""}</div>${controls || ""}</div>
     <div class="chart" id="${id}"></div>
-    <details class="table-view"><summary>Show as table</summary>
-      <div class="tv-scroll"><table><thead><tr><th>${esc(rows.head)}</th><th>Time listened</th></tr></thead>
-      <tbody>${rows.body.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${fmtTime(v)}</td></tr>`).join("")}</tbody></table></div>
-    </details>
   </div>`;
 }
 
-async function renderInsights() {
+async function renderInsights(token) {
   const d = await api(`/api/insights?${rangeQuery()}&bucket=${state.bucket || "auto"}`);
+  if (token !== renderToken) return;
   if (!d.plays) {
     view.innerHTML = emptyState("No listening data for this period", "Play something on Spotify, or pick a different time range.");
     return;
@@ -293,12 +296,9 @@ async function renderInsights() {
     <div class="tiles">${tiles.map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("")}</div>
     <ul class="facts">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>
     <div class="charts">
-      ${chartCard("c-time", "Time listened", `Per ${d.bucket}`, seg,
-        { head: BUCKET_NAMES[d.bucket], body: d.series.map((p) => [bucketLabel(p.t, d.bucket, false), p.ms]) })}
-      ${chartCard("c-hour", "When you listen", "By hour of day", "",
-        { head: "Hour", body: d.by_hour.map((v, h) => [hourLabel(h), v]) })}
-      ${chartCard("c-week", "Days of the week", "", "",
-        { head: "Day", body: d.by_weekday.map((v, i) => [WEEKDAYS[i], v]) })}
+      ${chartCard("c-time", "Time listened", `Per ${d.bucket}`, seg)}
+      ${chartCard("c-hour", "When you listen", "By hour of day")}
+      ${chartCard("c-week", "Days of the week", "By day")}
     </div>`;
 
   const n = d.series.length;
@@ -325,9 +325,12 @@ async function renderInsights() {
 }
 
 // --------------------------------------------------------------- settings
-async function renderSettings() {
+async function renderSettings(token) {
   const s = await api("/api/settings");
+  if (token !== renderToken) return;
   view.innerHTML = `<div class="settings">
+    <div class="card">
+    <h2>Genre lookups</h2>
     <div class="field">
       <label for="key">Last.fm API key</label>
       <input id="key" type="password" autocomplete="off" spellcheck="false" value="${esc(s.lastfm_api_key)}" placeholder="Paste your API key">
@@ -354,6 +357,7 @@ async function renderSettings() {
       <button class="btn primary" id="save">Save</button>
       <button class="btn" id="refresh">Look up new songs now</button>
       <span class="saved" id="saved"></span>
+    </div>
     </div>
     <div class="card data-card">
       <h2>Your data</h2>
@@ -432,7 +436,6 @@ let renderToken = 0;
 async function render() {
   const token = ++renderToken;
   $("#title").textContent = TITLES[state.view];
-  view.classList.toggle("narrow", NARROW.has(state.view));
   $("#range").style.visibility = state.view === "settings" ? "hidden" : "visible";
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
   document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("active", b.dataset.range === state.range));
@@ -443,11 +446,17 @@ async function render() {
     view.innerHTML = emptyState("Pick a custom range", "Choose a start and end month above.");
     return;
   }
+  if (state.view !== "settings" && lookupBusy) {  // never show stats from before the lookup
+    view.innerHTML = loadingScreen();
+    updateLoadingScreen();
+    return;
+  }
+  view.innerHTML = `<div class="loading-inline"><span class="spinner"></span>Loading…</div>`;
   try {
-    if (state.view === "home") await renderHome();
-    else if (state.view === "insights") await renderInsights();
-    else if (state.view === "settings") await renderSettings();
-    else await renderList(state.view);
+    if (state.view === "home") await renderHome(token);
+    else if (state.view === "insights") await renderInsights(token);
+    else if (state.view === "settings") await renderSettings(token);
+    else await renderList(state.view, token);
   } catch (e) {
     if (token === renderToken) view.innerHTML = emptyState("Couldn't load stats", e.message);
   }
@@ -471,9 +480,37 @@ document.querySelector(".seg").addEventListener("click", (e) => {
   state.from = $("#from").value; state.to = $("#to").value; saveState(); render();
 }));
 
-// ------------------------------------------- progress banner + status pill
+// ------------------------------------- loading screen, progress banner, pill
 const JOB_WORDS = { export: "Exporting", import: "Importing" };
 let polling = false;
+let lookupBusy = false;
+let lookup = { done: 0, total: 0, current: "" };
+
+function loadingScreen() {
+  return `<div class="loading-screen">
+    <img class="ls-logo" src="/static/logo.svg" alt="">
+    <h2>Getting your stats ready</h2>
+    <div class="ls-label" id="ls-label">Checking for new songs</div>
+    <div class="progress-track ls-track"><div class="progress-fill" id="ls-fill"></div></div>
+    <div class="ls-pct" id="ls-pct"></div>
+    <p class="ls-hint">New songs are looked up on MusicBrainz and Last.fm, about 10 seconds each, so the services don't block you.
+      Your stats show as soon as this is done.</p>
+  </div>`;
+}
+
+function updateLoadingScreen() {
+  const fill = $("#ls-fill");
+  if (!fill) return;
+  const known = lookup.total > 0;
+  const pct = known ? Math.min(100, Math.round((lookup.done / lookup.total) * 100)) : 0;
+  $(".loading-screen .ls-track").classList.toggle("indeterminate", !known);
+  fill.style.width = known ? `${Math.max(pct, 2)}%` : "";
+  $("#ls-pct").textContent = known ? `${pct}%` : "";
+  $("#ls-label").textContent = known
+    ? `Looking up genres for new songs · ${lookup.done} of ${lookup.total}` : "Checking for new songs";
+  const cur = lookup.current ? lookup.current : "";
+  $("#ls-label").title = cur;
+}
 
 function showProgress(label, done, total) {
   const box = $("#progress");
@@ -490,25 +527,32 @@ async function pollStatus() {
   if (polling) return;
   polling = true;
   const pill = $("#status");
-  let lookupRan = false, jobRan = false;
+  let jobRan = false;
   try {
     for (;;) {
-      const { lookup, job } = await api("/api/status");
+      const s = await api("/api/status");
+      const job = s.job;
+      lookup = s.lookup;
+      const busy = !!(lookup.running || lookup.starting);
+      if (busy !== lookupBusy) {
+        lookupBusy = busy;
+        // loading screen on, or fresh stats once the lookup is done (Settings has no stats)
+        if (state.view !== "settings") render();
+      }
+      updateLoadingScreen();
+
       if (job.running) {
         jobRan = true;
         showProgress(`${JOB_WORDS[job.kind] || "Working"}: ${job.phase}${job.total ? ` ${job.done.toLocaleString()}/${job.total.toLocaleString()}` : ""}`,
           job.done, job.total);
-      } else if (lookup.running) {
-        lookupRan = true;
-        const label = lookup.total
-          ? `Looking up tags for new songs · ${lookup.done}/${lookup.total}${lookup.current ? ` · ${lookup.current}` : ""}`
-          : "Checking for new songs";
-        showProgress(label, lookup.done, lookup.total);
+      } else if (busy && state.view === "settings") {
+        showProgress(lookup.total ? `Looking up genres for new songs · ${lookup.done} of ${lookup.total}` : "Checking for new songs",
+          lookup.done, lookup.total);
       } else {
         $("#progress").hidden = true;
       }
 
-      if (lookup.error && !lookup.running) {
+      if (lookup.error && !busy) {
         pill.hidden = false; pill.className = "status error";
         pill.textContent = `Tag lookup paused: ${lookup.error}`;
       } else pill.hidden = true;
@@ -517,21 +561,24 @@ async function pollStatus() {
         jobRan = false;
         showResult(job, job.error);
         if (job.kind === "import" && !job.error) {
-          await api("/api/refresh", { method: "POST" });  // look up any imported songs without tags
-          if (state.view !== "settings") render();
-          await new Promise((r) => setTimeout(r, 400));  // let the lookup thread start
+          await api("/api/refresh", { method: "POST" });  // look up imported songs without tags
           continue;
         }
       }
-      if (!job.running && !lookup.running) {
-        if (lookupRan && state.view !== "settings") render();
-        break;
-      }
+      if (!job.running && !busy) break;
       await new Promise((r) => setTimeout(r, 700));
     }
   } catch { $("#progress").hidden = true; }
   polling = false;
 }
 
-render();
-pollStatus();
+// Check the lookup state before showing anything, so stale stats never flash up.
+(async () => {
+  try {
+    const s = await api("/api/status");
+    lookup = s.lookup;
+    lookupBusy = !!(lookup.running || lookup.starting);
+  } catch {}
+  render();
+  pollStatus();
+})();

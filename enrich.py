@@ -257,7 +257,7 @@ def fetch_pair(pool, mb_fn, lfm_fn):
 
 # ------------------------------------------------------------------- run
 
-STATUS = {"running": False, "done": 0, "total": 0, "current": "", "error": "", "finished_at": None}
+STATUS = {"running": False, "starting": False, "done": 0, "total": 0, "current": "", "error": "", "finished_at": None}
 _run_lock = threading.Lock()
 
 
@@ -355,17 +355,19 @@ def _machine_unlock(handle):
 def run_enrichment():
     """Process every unprocessed song. Safe to call repeatedly; one run at a time."""
     if not _run_lock.acquire(blocking=False):
+        STATUS["starting"] = False  # a run is already going; "running" covers it
         return
     wait = cooldown_left()
     if wait:
-        STATUS.update(error=f"Paused after the music services asked us to slow down. Retrying in {int(wait // 60) + 1} min.")
+        STATUS.update(starting=False, error=f"Paused after the music services asked us to slow down. Retrying in {int(wait // 60) + 1} min.")
         _run_lock.release()
         return
     machine = _machine_lock()
     if machine is None:  # another SpotiStats window is already looking up
+        STATUS["starting"] = False
         _run_lock.release()
         return
-    STATUS.update(running=True, done=0, total=0, current="", error="")
+    STATUS.update(running=True, starting=False, done=0, total=0, current="", error="")
     conn = db.connect()
     try:
         cfg = db.load_config()
@@ -400,6 +402,8 @@ def run_enrichment():
 
 
 def start_background():
+    # Marked before the thread starts, so the app never shows stats from before the lookup.
+    STATUS["starting"] = True
     threading.Thread(target=run_enrichment, name="enrich", daemon=True).start()
 
 
