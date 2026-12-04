@@ -6,7 +6,7 @@ time counts towards every one of its tags.
 import calendar
 from datetime import datetime, timedelta
 
-RANGES = {"30d", "3m", "6m", "12m", "all", "custom"}
+RANGES = {"24h", "30d", "3m", "6m", "12m", "all", "custom"}
 
 
 def _months_back(dt, n):
@@ -16,23 +16,30 @@ def _months_back(dt, n):
     return dt.replace(year=y, month=m, day=min(dt.day, calendar.monthrange(y, m)[1]))
 
 
-def _month_start(text):
-    y, m = (int(p) for p in text.split("-")[:2])
-    return datetime(y, m, 1)
+def _day(text, end=False):
+    """'YYYY-MM-DD' -> that day's start. Also takes 'YYYY-MM' (older saved ranges):
+    the month's first day, or with end=True its last day."""
+    parts = [int(p) for p in text.split("-")[:3]]
+    if len(parts) == 3:
+        return datetime(*parts)
+    y, m = parts
+    return datetime(y, m, calendar.monthrange(y, m)[1] if end else 1)
 
 
 def resolve_range(rng, start=None, end=None):
     """Returns (start_ts, end_ts) in unix seconds, local time; end exclusive."""
     now = datetime.now()
+    if rng == "24h":
+        return int(now.timestamp()) - 86400, int(now.timestamp()) + 1
     if rng == "30d":
         return int(now.timestamp()) - 30 * 86400, int(now.timestamp()) + 1
     if rng in ("3m", "6m", "12m"):
         return int(_months_back(now, int(rng[:-1])).timestamp()), int(now.timestamp()) + 1
     if rng == "custom" and start and end:
-        a, b = _month_start(start), _month_start(end)
+        a, b = _day(start), _day(end, end=True)
         if b < a:
             a, b = b, a
-        b = _months_back(b, -1)  # first day of the month after `end`
+        b += timedelta(days=1)  # `end` is included: stop at the start of the next day
         return int(a.timestamp()), int(b.timestamp())
     return 0, 2**40
 
@@ -217,7 +224,7 @@ def insights(conn, a, b, bucket="auto"):
         (a, b),
     ).fetchall()
     now = datetime.now()
-    end = now if b > now.timestamp() else datetime.fromtimestamp(b)
+    end = now if b > now.timestamp() else datetime.fromtimestamp(b - 1)  # b itself is excluded
     if a == 0:  # "all time" starts at the first listen ever
         first = conn.execute("SELECT MIN(started_at) FROM listens").fetchone()[0]
         start = datetime.fromtimestamp(first) if first else end
@@ -278,7 +285,7 @@ def insights(conn, a, b, bucket="auto"):
         "span_days": round(span_days, 2),
         "avg_ms_per_day": int(total / span_days) if rows else 0,
         "active_days": len(by_day),
-        "range_days": max(1, round(span_days)),
+        "range_days": (end.date() - start.date()).days + 1,  # calendar days the range touches
         "longest_streak": longest,
         "current_streak": current,
         "busiest_day": {"date": busiest[0].isoformat(), "ms": busiest[1]} if busiest else None,

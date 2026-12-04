@@ -11,7 +11,16 @@ const view = $("#view");
 function loadState() {
   const s = { view: "home", range: "30d", from: "", to: "" };
   try { Object.assign(s, JSON.parse(localStorage.getItem("spotistats") || "{}")); } catch {}
+  // Custom ranges used to be whole months ("2026-09"): turn them into days.
+  if (/^\d{4}-\d{2}$/.test(s.from)) s.from += "-01";
+  if (/^\d{4}-\d{2}$/.test(s.to)) {
+    const [y, m] = s.to.split("-").map(Number);
+    s.to = isoDay(new Date(y, m, 0));  // last day of that month
+  }
   return s;
+}
+function isoDay(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 function saveState() {
   try { localStorage.setItem("spotistats", JSON.stringify(state)); } catch {}
@@ -277,15 +286,16 @@ async function renderHistory(token) {
 }
 
 // --------------------------------------------------------------- insights
-const RANGE_WORDS = { "30d": "in the last 30 days", "3m": "in the last 3 months", "6m": "in the last 6 months",
+const RANGE_WORDS = { "24h": "in the last 24 hours", "30d": "in the last 30 days", "3m": "in the last 3 months", "6m": "in the last 6 months",
   "12m": "in the last 12 months", all: "since you started tracking" };
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const BUCKET_NAMES = { hour: "Hour", day: "Day", week: "Week", month: "Month" };
 
 function rangeWords() {
   if (state.range !== "custom") return RANGE_WORDS[state.range];
-  const f = (ym) => new Date(ym + "-01T00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" });
-  return state.from === state.to ? `in ${f(state.from)}` : `from ${f(state.from)} to ${f(state.to)}`;
+  const [a, b] = [state.from, state.to].sort();
+  const f = (day) => new Date(day + "T00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return a === b ? `on ${f(a)}` : `from ${f(a)} to ${f(b)}`;
 }
 const hourLabel = (h) => `${String(h).padStart(2, "0")}:00`;
 
@@ -585,9 +595,10 @@ async function render({ quiet = false, resetScroll = false, tabSwitch = false } 
   $("#custom").classList.toggle("open", state.range === "custom");
   placePill(rangeSeg);
   $("#from").value = state.from; $("#to").value = state.to;
+  $("#from").max = $("#to").max = isoDay(new Date());
 
   if (state.view !== "settings" && state.range === "custom" && !(state.from && state.to)) {
-    view.innerHTML = emptyState("Pick a custom range", "Choose a start and end month above.");
+    view.innerHTML = emptyState("Pick a custom range", "Choose a start and end day above.");
     settle();
     return;
   }
@@ -619,9 +630,9 @@ document.querySelector(".seg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-range]");
   if (!b) return;
   state.range = b.dataset.range;
-  if (state.range === "custom" && !state.from) {
-    const now = new Date(), ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    state.to = ym(now); state.from = ym(new Date(now.getFullYear(), now.getMonth() - 2, 1));
+  if (state.range === "custom" && !state.from) {  // start with the last 7 days
+    const now = new Date();
+    state.to = isoDay(now); state.from = isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
   }
   saveState(); render();
 });

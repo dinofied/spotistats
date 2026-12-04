@@ -47,6 +47,7 @@
         <h1 id="title">Home</h1>
         <div class="range" id="range">
           <div class="seg" role="group" aria-label="Time range">
+            <button data-range="24h">24 hours</button>
             <button data-range="30d">30 days</button>
             <button data-range="3m">3 months</button>
             <button data-range="6m">6 months</button>
@@ -55,9 +56,9 @@
             <button data-range="custom">Custom</button>
           </div>
           <div class="custom" id="custom">
-            <input type="month" id="from" aria-label="From month">
+            <input type="date" id="from" aria-label="From day">
             <span>to</span>
-            <input type="month" id="to" aria-label="To month">
+            <input type="date" id="to" aria-label="To day">
           </div>
         </div>
         <div id="progress" class="progress reveal" hidden role="status" aria-live="polite">
