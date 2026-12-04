@@ -17,7 +17,6 @@ COVERS_DIR = DATA_DIR / "covers"
 CONFIG_PATH = DATA_DIR / "config.json"
 
 DEFAULT_CONFIG = {
-    "lastfm_api_key": "",
     "port": 5847,
     "poll_seconds": 1.0,
     "flush_seconds": 30,
@@ -58,7 +57,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     title_key     TEXT    NOT NULL,
     artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
     processed     INTEGER NOT NULL DEFAULT 0,    -- 1 once tags were looked up
-    tag_source    TEXT,                          -- track | album | artist | none
+    tag_source    TEXT,                          -- track | album | apple | deezer | artist | none
     UNIQUE (artist_id, title_key)
 );
 CREATE TABLE IF NOT EXISTS tags (

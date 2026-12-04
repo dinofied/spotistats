@@ -263,6 +263,8 @@ h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
 /* --------------------------------------------------------------- settings */
 .settings { display: grid; gap: var(--gap); }
 .settings .card { gap: 16px; }
+.hint.sources { margin: 0; font-size: 13px; color: var(--muted); }
+.hint.sources b { color: var(--text); font-weight: 600; }
 .field { display: grid; gap: 6px; }
 .field label { font-weight: 600; }
 .field .hint { font-size: 12.5px; color: var(--muted); }

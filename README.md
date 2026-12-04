@@ -31,26 +31,32 @@ That one script (takes a couple of minutes the first time):
 No admin rights are needed. Once it's running, play something on Spotify; listens
 show up after 30 seconds of playing.
 
-## Genres (optional Last.fm key)
+## Genres
 
-Genres come from [MusicBrainz](https://musicbrainz.org) (no key needed) and, if you
-add a key, [Last.fm](https://www.last.fm/api/account/create) (free for personal use).
-Paste the key in the app under **Settings**. New songs are looked up each time the
-app opens: first the song's own tags, then its album's, then its artist's.
+No accounts or keys needed. For each new song the first source that finds something wins:
 
-Lookups take about 10 seconds per new song, because SpotiStats stays well under
-the services' limits: MusicBrainz at most 1 request a second, Last.fm 4 a second, and only one
-lookup run per PC even with several windows open. If a service still asks it to slow
-down, it waits as long as the service asks and retries. If that keeps
-happening, lookups pause for 15 minutes. A progress bar shows while lookups run.
+1. [MusicBrainz](https://musicbrainz.org), the song itself (detailed, community-curated genres)
+2. MusicBrainz, the song's album
+3. Apple (iTunes Search), one broad genre for the song, e.g. "Alternative"
+4. Deezer, the broad genres of the song's album
+5. MusicBrainz, the artist
+
+Apple and Deezer cover small artists MusicBrainz doesn't know. New songs are looked up
+when the app opens, and when the collector records new ones (checked every 5 minutes).
+
+Each service gets far fewer requests than its limit allows: MusicBrainz at most 1 a second,
+Apple about 17 a minute, Deezer 4 a second. Only one lookup runs per PC, even with
+several windows open. If a service still asks to slow down, SpotiStats waits as long as
+it asks and retries. If that keeps happening, lookups pause for 15 minutes. Settings has
+a button to retry songs that found nothing.
 
 ## Moving your data to another PC
 
 **Settings → Your data → Export data…** saves everything (listens, songs, tags,
 covers) to one `.zip`. On the other PC, install SpotiStats and use **Import data…**.
 Importing merges with what's already there. A listen of the same song at the same
-start time is skipped, so importing the same file twice changes nothing. Settings and
-your Last.fm key are not included. The file format is described at the top of
+start time is skipped, so importing the same file twice changes nothing. Settings are
+not included. The file format is described at the top of
 `portable.py`.
 
 ## Update
@@ -76,7 +82,7 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 |---|---|
 | `%USERPROFILE%\.spotistats\spotistats.db` | your listening history (SQLite) |
 | `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify |
-| `%USERPROFILE%\.spotistats\config.json` | settings (Last.fm key, tag filters) |
+| `%USERPROFILE%\.spotistats\config.json` | settings (tag filters) |
 | `%USERPROFILE%\.spotistats\songCollector.log` | collector log, if something seems off |
 
 ## Development
@@ -91,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | File | What it does |
 |---|---|
 | `songCollector.py` | reads Spotify's now-playing info from Windows, writes listens to SQLite |
-| `enrich.py` | MusicBrainz + Last.fm tag lookup for new songs |
+| `enrich.py` | genre lookup for new songs (MusicBrainz, Apple, Deezer) |
 | `stats.py` | rankings and insights queries |
 | `portable.py` | export/import of all data as one .zip |
 | `server.py` / `app.py` | local web server (127.0.0.1 only) and the app window |

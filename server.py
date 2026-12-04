@@ -30,7 +30,7 @@ def conn():
     return c
 
 
-SETTINGS_KEYS = {"lastfm_api_key", "min_listen_seconds", "max_tags_per_track", "min_tag_score", "skip_tags"}
+SETTINGS_KEYS = {"min_listen_seconds", "max_tags_per_track", "min_tag_score", "skip_tags"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -180,23 +180,14 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 incoming = self.read_json()
                 cfg = db.load_config()
-                old_key = str(cfg["lastfm_api_key"]).strip()
                 for k in SETTINGS_KEYS & incoming.keys():
                     cfg[k] = incoming[k]
-                cfg["lastfm_api_key"] = str(cfg["lastfm_api_key"]).strip()
                 cfg["min_listen_seconds"] = max(0, int(cfg["min_listen_seconds"]))
                 cfg["max_tags_per_track"] = max(1, min(20, int(cfg["max_tags_per_track"])))
                 cfg["min_tag_score"] = max(0.0, float(cfg["min_tag_score"]))
                 cfg["skip_tags"] = [str(t).strip() for t in cfg["skip_tags"] if str(t).strip()]
                 db.save_config(cfg)
-                queued = 0
-                if cfg["lastfm_api_key"] and cfg["lastfm_api_key"] != old_key:
-                    # New Last.fm key: songs that found nothing before get another try.
-                    with closing(db.connect()) as c:
-                        queued = enrich.requeue_untagged(c)
-                    if queued:
-                        enrich.start_background()
-                return self.send_json({**{k: cfg[k] for k in SETTINGS_KEYS}, "queued": queued})
+                return self.send_json({k: cfg[k] for k in SETTINGS_KEYS})
             except (ValueError, TypeError):
                 return self.send_json({"error": "invalid settings"}, 400)
         self.send_error(404)

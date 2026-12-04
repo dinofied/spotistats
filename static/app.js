@@ -331,12 +331,9 @@ async function renderSettings(token) {
   view.innerHTML = `<div class="settings">
     <div class="card">
     <h2>Genre lookups</h2>
-    <div class="field">
-      <label for="key">Last.fm API key</label>
-      <input id="key" type="password" autocomplete="off" spellcheck="false" value="${esc(s.lastfm_api_key)}" placeholder="Paste your API key">
-      <div class="hint">Free for personal use. Create one at <a href="https://www.last.fm/api/account/create" target="_blank" rel="noopener">last.fm/api/account/create</a>.
-        Without it, only MusicBrainz is used for tags.</div>
-    </div>
+    <p class="hint sources">Genres come from <b>MusicBrainz</b> (the song, then its album). If it has nothing,
+      <b>Apple</b> and <b>Deezer</b> give a broad genre, and the artist's MusicBrainz genres are the last resort.
+      No accounts or keys needed.</p>
     <div class="grid3">
       <div class="field"><label for="minlisten">Min listen (seconds)</label>
         <input id="minlisten" type="number" min="0" value="${s.min_listen_seconds}">
@@ -375,16 +372,14 @@ async function renderSettings(token) {
 
   $("#save").onclick = async () => {
     const body = {
-      lastfm_api_key: $("#key").value.trim(),
       min_listen_seconds: Number($("#minlisten").value),
       max_tags_per_track: Number($("#maxtags").value),
       min_tag_score: Number($("#minscore").value),
       skip_tags: $("#skip").value.split("\n").map((t) => t.trim()).filter(Boolean),
     };
     try {
-      const r = await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      $("#saved").textContent = r.queued ? `Saved. Retrying ${plural(r.queued, "song")} without genres` : "Saved";
-      if (r.queued) { $("#retry")?.remove(); pollStatus(); }
+      await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      $("#saved").textContent = "Saved";
     } catch { $("#saved").textContent = "Couldn't save"; }
     setTimeout(() => { const el = $("#saved"); if (el) el.textContent = ""; }, 2500);
   };
@@ -501,7 +496,7 @@ function loadingScreen() {
     <div class="ls-label" id="ls-label">Checking for new songs</div>
     <div class="progress-track ls-track"><div class="progress-fill" id="ls-fill"></div></div>
     <div class="ls-pct" id="ls-pct"></div>
-    <p class="ls-hint">New songs are looked up on MusicBrainz and Last.fm, about 10 seconds each, so the services don't block you.
+    <p class="ls-hint">New songs are looked up on MusicBrainz, Apple and Deezer, a few seconds each, so the services don't block you.
       Your stats show as soon as this is done.</p>
   </div>`;
 }

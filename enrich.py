@@ -1,11 +1,13 @@
-"""Tag lookup for songs that have not been processed yet.
+"""Genre lookup for songs that have not been processed yet.
 
-For every unprocessed track:
-  1. song level  - MusicBrainz recording genres/tags + Last.fm track.getTopTags,
-                   compared and merged (tags both sources agree on rank higher);
-  2. album level - only if (1) found nothing; cached per album;
-  3. artist level- only if (2) found nothing; cached per artist;
-  4. otherwise the song is marked processed with no tags ("Untagged").
+For every unprocessed song, the first source that finds something wins:
+  1. MusicBrainz, the song itself   - detailed, community-curated genres/tags
+  2. MusicBrainz, the song's album  - cached per album
+  3. Apple (iTunes Search)          - one broad genre for the song
+  4. Deezer                         - broad genres of the song's album
+  5. MusicBrainz, the artist        - cached per artist
+  6. otherwise the song is marked processed with no genres ("Untagged").
+Apple and Deezer need no key; they cover small artists MusicBrainz doesn't know.
 
 A song is looked up once. New listens of a known song need no API calls.
 Network failures leave the song unprocessed so it is retried next launch.
@@ -18,7 +20,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 
 import db
 
@@ -26,7 +27,8 @@ log = logging.getLogger("enrich")
 
 USER_AGENT = "SpotiStats/0.1 (personal local listening stats)"
 MB_ROOT = "https://musicbrainz.org/ws/2/"
-LFM_ROOT = "https://ws.audioscrobbler.com/2.0/"
+ITUNES_ROOT = "https://itunes.apple.com/search"
+DEEZER_ROOT = "https://api.deezer.com/"
 
 
 class LookupError_(Exception):
@@ -38,6 +40,7 @@ class RateLimited(LookupError_):
 
 
 COOLDOWN_SECONDS = 15 * 60
+SOURCES_VERSION = 2  # bump when lookup sources change, so untagged songs are retried
 COOLDOWN_FILE = db.DATA_DIR / "lookup_cooldown"
 
 
@@ -78,21 +81,23 @@ class RateLimiter:
             self.next_at = max(now, self.next_at) + self.interval
 
 
-MB_LIMIT = RateLimiter(1.1)    # MusicBrainz: 1 request/second average
-LFM_LIMIT = RateLimiter(0.25)  # Last.fm: no published number; stay well below "several per second"
+MB_LIMIT = RateLimiter(1.1)       # MusicBrainz: 1 request/second average
+ITUNES_LIMIT = RateLimiter(3.5)   # Apple: about 20 requests/minute
+DEEZER_LIMIT = RateLimiter(0.25)  # Deezer: 50 requests per 5 seconds
 
 
-def get_json(url, limiter):
+def get_json(url, limiter, slow_codes=(429, 503)):
     for attempt in range(4):
         limiter.wait()
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json",
+                                                   "Accept-Language": "en"})  # Deezer localizes genre names
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
-            if e.code in (429, 503):  # "slow down" (MusicBrainz uses 503, Last.fm 429)
+            if e.code in slow_codes:  # "slow down" (MusicBrainz uses 503, Apple 403/429)
                 if attempt < 3:
                     time.sleep(_retry_after(e, attempt))
                     continue
@@ -100,12 +105,6 @@ def get_json(url, limiter):
             if e.code in (500, 502, 504) and attempt < 3:
                 time.sleep(2 ** attempt * 2)
                 continue
-            try:  # Last.fm reports "not found" as JSON errors with HTTP 4xx
-                body = json.loads(e.read().decode("utf-8"))
-                if isinstance(body, dict) and "error" in body:
-                    return body
-            except Exception:
-                pass
             raise LookupError_(f"HTTP {e.code} from {urllib.parse.urlsplit(url).netloc}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             if attempt < 3:
@@ -178,81 +177,80 @@ def mb_artist(artist):
     return _mb_search_lookup("artist", f"artist:{_q(artist)}", min_score=90)
 
 
-# --------------------------------------------------------------- Last.fm
+# ----------------------------------------------------------- Apple, Deezer
 
-def _lfm(method, key, **params):
-    if not key:
-        return {}
-    qs = urllib.parse.urlencode({"method": method, "api_key": key, "format": "json", "autocorrect": 1, **params})
+def _same(a, b):
+    a, b = db.norm(a), db.norm(b)
+    return bool(a and b) and (a == b or a.startswith(b) or b.startswith(a))
+
+
+def itunes_track(artist, title, album=None):
+    """Apple's genre for the song, e.g. 'Alternative'. Returns {genre: 1}."""
+    qs = urllib.parse.urlencode({"term": f"{artist} {title}", "entity": "song", "limit": 10})
+    data = get_json(f"{ITUNES_ROOT}?{qs}", ITUNES_LIMIT, slow_codes=(403, 429, 503)) or {}
+    hits = [r for r in data.get("results") or []
+            if _same(r.get("artistName"), artist) and db.title_key(r.get("trackName")) == db.title_key(title)]
+    if album:  # the same song on its own album beats compilations and soundtracks
+        hits.sort(key=lambda r: not _same(r.get("collectionName"), album))
+    genre = hits[0].get("primaryGenreName") if hits else None
+    return {genre: 1} if genre else {}
+
+
+def _deezer(path, **params):
+    url = f"{DEEZER_ROOT}{path}?{urllib.parse.urlencode(params)}" if params else f"{DEEZER_ROOT}{path}"
     for attempt in range(4):
-        data = get_json(f"{LFM_ROOT}?{qs}", LFM_LIMIT) or {}
-        # 29 = rate limit exceeded; 11/16 = service temporarily unavailable
-        if data.get("error") in (29, 11, 16):
+        data = get_json(url, DEEZER_LIMIT) or {}
+        err = data.get("error") if isinstance(data, dict) else None
+        if err and err.get("code") == 4:  # quota exceeded (sent with HTTP 200)
             if attempt < 3:
                 time.sleep(2 ** attempt * 2)
                 continue
-            raise RateLimited("Last.fm asked us to slow down")
-        break
-    if "error" in data:
-        if data["error"] in (10, 26):  # invalid / suspended API key
-            raise LookupError_(f"Last.fm: {data.get('message', 'API key problem')}")
-        return {}  # 6 = not found
-    tags = (data.get("toptags") or {}).get("tag") or []
-    if isinstance(tags, dict):
-        tags = [tags]
-    return {t["name"]: int(t.get("count") or 0) for t in tags if int(t.get("count") or 0) > 0}
+            raise RateLimited("Deezer asked us to slow down")
+        return {} if err else data
+    return {}
 
 
-def lfm_track(key, artist, title):
-    return _lfm("track.gettoptags", key, artist=artist, track=title)
+def deezer_track(artist, title, album=None):
+    """Genres of the album Deezer has the song on. Returns {genre: 1, ...}."""
+    data = _deezer("search", q=f"{artist} {title}", limit=10)
+    hits = [r for r in data.get("data") or []
+            if _same((r.get("artist") or {}).get("name"), artist) and db.title_key(r.get("title")) == db.title_key(title)]
+    if album:
+        hits.sort(key=lambda r: not _same((r.get("album") or {}).get("title"), album))
+    if not hits:
+        return {}
+    detail = _deezer(f"album/{hits[0]['album']['id']}")
+    return {g["name"]: 1 for g in (detail.get("genres") or {}).get("data") or [] if g.get("name")}
 
 
-def lfm_album(key, artist, album):
-    return _lfm("album.gettoptags", key, artist=artist, album=album)
+# Apple/Deezer names like "Hip-Hop/Rap" -> the genre names the rest of the app uses
+# Catch-all store categories that distributors fill in by default; not real genres.
+_JUNK_GENRES = {"worldwide", "music", "other", "various", "all"}
+
+_GENRE_ALIASES = {"hip hop/rap": "hip hop", "r&b/soul": "r&b", "singer/songwriter": "singer songwriter",
+                  "rap/hip hop": "hip hop", "dance/electronic": "electronic", "films/games": "soundtrack"}
 
 
-def lfm_artist(key, artist):
-    return _lfm("artist.gettoptags", key, artist=artist)
+# ----------------------------------------------------------------- clean
 
+def clean(src, cfg, exclude=()):
+    """Normalize one source's tags and keep the strongest.
 
-# ----------------------------------------------------------------- merge
-
-def merge(mb, lfm, cfg, exclude=()):
-    """Compare both sources and keep the strongest tags.
-
-    Each source is scaled to 0..1 by its own top tag. Scores add up, and a
-    tag both sources agree on gets a bonus. Junk tags ('seen live',
-    'favorites', years, the artist's own name) are dropped.
+    Scaled to 0..1 by the source's top tag. Junk tags ('seen live',
+    'favorites', 'music', years, the artist's own name) are dropped.
     """
     skip = {db.norm_tag(t) for t in cfg["skip_tags"]} | {db.norm_tag(e) for e in exclude if e}
-
-    def scaled(src, floor):
-        clean = {}
-        for name, count in src.items():
-            tag = db.norm_tag(name)
-            if not tag or tag in skip or re.fullmatch(r"\d{4}s?", tag) or len(tag) > 40:
-                continue
-            clean[tag] = max(clean.get(tag, 0), count)
-        top = max(clean.values(), default=0)
-        return {t: c / top for t, c in clean.items() if top and c / top >= floor}
-
-    a = scaled(mb, 0.0)
-    b = scaled(lfm, 0.10)  # Last.fm long tail is mostly noise
-    scores = {}
-    for tag in set(a) | set(b):
-        score = a.get(tag, 0) + b.get(tag, 0)
-        if tag in a and tag in b:
-            score += 0.5
-        scores[tag] = score
-    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
-    keep = [(t, round(s, 3)) for t, s in ranked if s >= cfg["min_tag_score"]]
+    tags = {}
+    for name, count in src.items():
+        tag = db.norm_tag(name)
+        tag = _GENRE_ALIASES.get(tag, tag.replace("/", " "))
+        if not tag or tag in skip or tag in _JUNK_GENRES or re.fullmatch(r"\d{4}s?", tag) or len(tag) > 40:
+            continue
+        tags[tag] = max(tags.get(tag, 0), count)
+    top = max(tags.values(), default=0)
+    ranked = sorted(((t, c / top) for t, c in tags.items()), key=lambda kv: -kv[1]) if top else []
+    keep = [(t, round(sc, 3)) for t, sc in ranked if sc >= cfg["min_tag_score"]]
     return keep[: cfg["max_tags_per_track"]]
-
-
-def fetch_pair(pool, mb_fn, lfm_fn):
-    """Run the MusicBrainz and Last.fm lookups side by side."""
-    f1, f2 = pool.submit(mb_fn), pool.submit(lfm_fn)
-    return f1.result(), f2.result()
 
 
 # ------------------------------------------------------------------- run
@@ -280,7 +278,7 @@ def _cached(conn, table, owner_col, owner_id):
     ]
 
 
-def _album_tags(conn, pool, cfg, album_id):
+def _album_tags(conn, cfg, album_id):
     row = conn.execute(
         "SELECT al.title, al.tags_checked, ar.name FROM albums al JOIN artists ar ON ar.id=al.artist_id WHERE al.id=?",
         (album_id,),
@@ -289,41 +287,35 @@ def _album_tags(conn, pool, cfg, album_id):
         return []
     if row["tags_checked"]:
         return _cached(conn, "album_tags", "album_id", album_id)
-    key = cfg["lastfm_api_key"]
-    mb, lfm = fetch_pair(
-        pool,
-        lambda: mb_album(row["name"], row["title"]),
-        lambda: lfm_album(key, row["name"], row["title"]),
-    )
-    tags = merge(mb, lfm, cfg, exclude=[row["name"], row["title"]])
+    tags = clean(mb_album(row["name"], row["title"]), cfg, exclude=[row["name"], row["title"]])
     _store(conn, "album_tags", "album_id", album_id, tags)
     conn.execute("UPDATE albums SET tags_checked=1 WHERE id=?", (album_id,))
     return tags
 
 
-def _artist_tags(conn, pool, cfg, artist_id):
+def _artist_tags(conn, cfg, artist_id):
     row = conn.execute("SELECT name, tags_checked FROM artists WHERE id=?", (artist_id,)).fetchone()
     if row is None:
         return []
     if row["tags_checked"]:
         return _cached(conn, "artist_tags", "artist_id", artist_id)
-    key = cfg["lastfm_api_key"]
-    mb, lfm = fetch_pair(pool, lambda: mb_artist(row["name"]), lambda: lfm_artist(key, row["name"]))
-    tags = merge(mb, lfm, cfg, exclude=[row["name"]])
+    tags = clean(mb_artist(row["name"]), cfg, exclude=[row["name"]])
     _store(conn, "artist_tags", "artist_id", artist_id, tags)
     conn.execute("UPDATE artists SET tags_checked=1 WHERE id=?", (artist_id,))
     return tags
 
 
-def process_track(conn, pool, cfg, t):
-    key = cfg["lastfm_api_key"]
+def process_track(conn, cfg, t):
     artist, title, album = t["artist"], t["title"], t["album"]
-    mb, lfm = fetch_pair(pool, lambda: mb_track(artist, title, album), lambda: lfm_track(key, artist, title))
-    tags, source = merge(mb, lfm, cfg, exclude=[artist]), "track"
+    tags, source = clean(mb_track(artist, title, album), cfg, exclude=[artist]), "track"
     if not tags and t["album_id"]:
-        tags, source = _album_tags(conn, pool, cfg, t["album_id"]), "album"
+        tags, source = _album_tags(conn, cfg, t["album_id"]), "album"
     if not tags:
-        tags, source = _artist_tags(conn, pool, cfg, t["artist_id"]), "artist"
+        tags, source = clean(itunes_track(artist, title, album), cfg, exclude=[artist]), "apple"
+    if not tags:
+        tags, source = clean(deezer_track(artist, title, album), cfg, exclude=[artist]), "deezer"
+    if not tags:
+        tags, source = _artist_tags(conn, cfg, t["artist_id"]), "artist"
     if not tags:
         source = "none"
     conn.execute("DELETE FROM track_tags WHERE track_id=?", (t["id"],))
@@ -371,6 +363,12 @@ def run_enrichment():
     conn = db.connect()
     try:
         cfg = db.load_config()
+        if cfg.get("sources_version", 1) < SOURCES_VERSION:
+            # New lookup sources: songs that found nothing before get another try.
+            requeue_untagged(conn)
+            cfg = {k: v for k, v in cfg.items() if k != "lastfm_api_key"}
+            cfg["sources_version"] = SOURCES_VERSION
+            db.save_config(cfg)
         pending = conn.execute(
             """SELECT t.id, t.title, t.album_id, t.artist_id, a.name AS artist, al.title AS album
                FROM tracks t JOIN artists a ON a.id=t.artist_id
@@ -378,12 +376,11 @@ def run_enrichment():
                WHERE t.processed=0 ORDER BY t.id"""
         ).fetchall()
         STATUS["total"] = len(pending)
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            for t in pending:
-                STATUS["current"] = f"{t['artist']} - {t['title']}"
-                source, tags = process_track(conn, pool, cfg, t)
-                log.info("%s - %s -> %s %s", t["artist"], t["title"], source, [n for n, _ in tags])
-                STATUS["done"] += 1
+        for t in pending:
+            STATUS["current"] = f"{t['artist']} - {t['title']}"
+            source, tags = process_track(conn, cfg, t)
+            log.info("%s - %s -> %s %s", t["artist"], t["title"], source, [n for n, _ in tags])
+            STATUS["done"] += 1
     except RateLimited as e:
         _start_cooldown()
         STATUS["error"] = f"{e}. Lookups paused for {COOLDOWN_SECONDS // 60} min."
@@ -406,8 +403,8 @@ def untagged_count(conn):
 
 
 def requeue_untagged(conn):
-    """Queue songs that found no genres for another lookup (e.g. after adding a
-    Last.fm key). Albums and artists that found nothing are re-checked too, since
+    """Queue songs that found no genres for another lookup (e.g. after new
+    sources were added). Albums and artists that found nothing are re-checked too, since
     they are the fallbacks. Songs that have genres are left alone. Returns the count."""
     n = conn.execute("UPDATE tracks SET processed=0 WHERE processed=1 AND tag_source='none'").rowcount
     conn.execute("UPDATE albums SET tags_checked=0 WHERE tags_checked=1 "
