@@ -6,6 +6,7 @@ genres (no network, well under a second), then show the stats.
 """
 import ctypes
 import logging
+import logging.handlers
 import sys
 import time
 import webbrowser
@@ -48,7 +49,8 @@ def main():
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(name)s %(message)s",
-        handlers=[logging.FileHandler(db.DATA_DIR / "app.log", encoding="utf-8")],
+        handlers=[logging.handlers.RotatingFileHandler(
+            db.DATA_DIR / "app.log", maxBytes=512_000, backupCount=1, encoding="utf-8")],
     )
     conn = db.connect()
     db.init_schema(conn)

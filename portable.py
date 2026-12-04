@@ -18,7 +18,7 @@ Archive layout (format "spotistats-export", version 1):
     covers/<n>.png|jpg
 
   started_at  = Unix time in seconds (UTC); ms_listened = milliseconds actually played.
-  Indices point into the lists above (0-based). Settings and API keys are NOT exported.
+  Indices point into the lists above (0-based). Settings are NOT exported.
 
 Importing MERGES into the current data: artists/albums/songs are matched by
 name, listens already present (same song + same start time) are skipped, so

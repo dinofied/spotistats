@@ -13,7 +13,8 @@ Design for lightness:
   * the open listen is saved every flush_seconds and on track change/stop,
     so a crash or shutdown loses at most ~30 s;
   * genre requests run one at a time in per-service queues with wide gaps; a
-    refused request is requeued and that service waits longer before the next.
+    refused request is requeued and that service gets nothing for 30 minutes;
+  * the genre queue is kept on disk, so after a shutdown it resumes where it was.
 """
 import asyncio
 import ctypes
@@ -172,8 +173,8 @@ class LookupWorker(threading.Thread):
     Wakes every LOOKUP_CHECK_SECONDS, or soon after a new listen is written.
     enrich.run_fetch does the queueing: one request at a time, each waiting its
     turn in that service's queue (wide gaps, kept across restarts). A refused
-    request goes back in line and the service's queue waits longer: 1, 2, 4...
-    up to 30 min. No genre processing here: the raw answers are saved for the app.
+    request goes back in line and that service gets nothing for 30 minutes.
+    No genre processing here: the raw answers are saved for the app.
     """
 
     def __init__(self):

@@ -11,9 +11,13 @@ Apple and Deezer need no key; they cover small artists MusicBrainz doesn't know.
 
 A song is looked up once. New listens of a known song need no API calls.
 songCollector asks the services in the background (fetch) and saves their raw
-answers; the app turns those into genres when it opens (process). Network failures
-leave the song queued, so it is retried on the next pass.
+answers; the app turns those into genres when it opens (process).
+
+The queue lives on disk: queued songs and the answers fetched so far are in the
+database, each service's timer in rate_limits.json. A shutdown or crash loses at
+most the one request in flight; the collector picks up where it stopped.
 """
+import os
 import json
 import logging
 import re
@@ -41,14 +45,13 @@ class RateLimited(LookupError_):
     """A service refused a request ("slow down"). Its queue now waits `delay` seconds."""
 
     def __init__(self, service, delay):
-        super().__init__(f"{service} asked us to slow down; next request in {int(delay)} s")
-        self.service, self.delay = service, delay
+        super().__init__(f"{service} asked us to slow down; next request in {int(delay // 60)} min")
+        self.delay = delay
 
 
-SOURCES_VERSION = 2  # bump when lookup sources change, so untagged songs are retried
 RATE_FILE = db.DATA_DIR / "rate_limits.json"
-BACKOFF_BASE = 60          # first wait after a refusal, then 2, 4, 8... min
-BACKOFF_MAX = 30 * 60      # longest wait between tries
+BLOCK_WAIT = 30 * 60        # after a refusal, the service gets no request for 30 minutes
+MAX_RETRY_AFTER = 6 * 3600  # honor a longer Retry-After, up to this
 
 
 def _retry_after(err):
@@ -69,32 +72,30 @@ def _read_rates():
 
 class RateLimiter:
     """A queue for one service: every request waits its turn, `interval` seconds
-    after the previous one. When the service refuses a request, the queue waits
-    longer before the next one (the server's Retry-After, else 1, 2, 4... up to
-    30 min) and the request goes back in line. The timer is kept on disk, so a
-    restart (e.g. at login) can't send a burst or skip a wait."""
+    after the previous one. When the service refuses a request, it gets no request
+    for 30 minutes (or longer if it asks), and the request goes back in line.
+    The timer is kept on disk, so a restart can't send a burst or skip a wait."""
 
     def __init__(self, name, interval):
         self.name = name
         self.interval = interval
         self.lock = threading.Lock()
         self.next_at = None   # wall-clock seconds when the next request may go
-        self.strikes = 0      # refusals in a row
+        self.blocked = False  # True while waiting after a refusal
 
     def _load(self):
-        entry = _read_rates().get(self.name)
-        if isinstance(entry, dict):
-            self.next_at = float(entry.get("next", 0))
-            self.strikes = int(entry.get("strikes", 0))
-        else:  # older format: time of the last request
-            self.next_at = float(entry or 0) + self.interval
-        self.next_at = min(self.next_at, time.time() + BACKOFF_MAX)  # ignore clock jumps
+        entry = _read_rates().get(self.name) or {}
+        # Never wait longer than the longest possible wait (guards against clock jumps).
+        self.next_at = min(float(entry.get("next", 0)), time.time() + MAX_RETRY_AFTER)
+        self.blocked = bool(entry.get("blocked"))
 
     def _save(self):
         data = _read_rates()
-        data[self.name] = {"next": self.next_at, "strikes": self.strikes}
-        try:
-            RATE_FILE.write_text(json.dumps(data))
+        data[self.name] = {"next": self.next_at, "blocked": self.blocked}
+        tmp = RATE_FILE.with_suffix(".tmp")
+        try:  # write-then-rename: a power cut can't leave a half-written timer file
+            tmp.write_text(json.dumps(data))
+            os.replace(tmp, RATE_FILE)
         except OSError:
             pass
 
@@ -110,17 +111,17 @@ class RateLimiter:
             self._save()
 
     def succeeded(self):
-        if self.strikes:
+        if self.blocked:
             with self.lock:
-                self.strikes = 0
+                self.blocked = False
                 self._save()
 
     def refused(self, retry_after=0.0):
-        """The service said slow down: push the queue's next turn back. Returns the wait."""
+        """The service said slow down: no request for 30 min (or what it asks). Returns the wait."""
         with self.lock:
-            self.strikes += 1
-            delay = min(BACKOFF_MAX, max(retry_after, BACKOFF_BASE * 2 ** (self.strikes - 1)))
+            delay = max(BLOCK_WAIT, min(retry_after, MAX_RETRY_AFTER))
             self.next_at = time.time() + delay
+            self.blocked = True
             self._save()
             return delay
 
@@ -131,13 +132,12 @@ ITUNES_LIMIT = RateLimiter("apple", 6.0)    # Apple allows ~20/min; we send 10/m
 DEEZER_LIMIT = RateLimiter("deezer", 1.0)   # Deezer allows 50 per 5 s; we send 1/s
 
 
-def backoff_left():
-    """Seconds until the longest service wait after a refusal ends (0 = none)."""
-    now, longest = time.time(), 0.0
-    for entry in _read_rates().values():
-        if isinstance(entry, dict) and entry.get("strikes"):
-            longest = max(longest, float(entry.get("next", 0)) - now)
-    return max(0.0, longest)
+def blocked_left():
+    """Seconds until the longest wait after a refusal ends (0 = no service is blocked)."""
+    now = time.time()
+    waits = [float(e.get("next", 0)) - now for e in _read_rates().values()
+             if isinstance(e, dict) and e.get("blocked")]
+    return max([0.0, *waits])
 
 
 def get_json(url, limiter, slow_codes=(429, 503)):
@@ -319,7 +319,6 @@ def clean(src, cfg, exclude=()):
 QUEUED, DONE, FETCHED = 0, 1, 2
 CHAIN = ("track", "album", "apple", "deezer", "artist")  # tried in this order
 
-STATUS = {"running": False, "done": 0, "total": 0, "current": "", "error": ""}
 _run_lock = threading.Lock()
 
 
@@ -470,53 +469,39 @@ def process_fetched():
 def run_fetch():
     """Collector side: fetch answers for every queued song, one request at a time.
 
-    When a service refuses, the song goes back in line and that service's queue
-    waits longer (see RateLimiter.refused); the thread just sleeps until then.
-    Other errors (network down) end the run; the collector tries again later.
+    When a service refuses, the song goes back in line and that service waits
+    30 minutes (the thread just sleeps until then). Other errors (network down)
+    end the run; the collector tries again later. Everything needed to resume is
+    on disk, so a shutdown mid-run loses nothing.
     """
     if not _run_lock.acquire(blocking=False):
         return
-    STATUS.update(running=True, done=0, total=0, current="", error="")
     conn = db.connect()
     try:
-        (db.DATA_DIR / "lookup_cooldown").unlink(missing_ok=True)  # replaced by per-service timers
         cfg = db.load_config()
-        if cfg.get("sources_version", 1) < SOURCES_VERSION:
-            # New lookup sources: songs that found nothing before get another try.
-            requeue_untagged(conn)
-            cfg = {k: v for k, v in cfg.items() if k != "lastfm_api_key"}
-            cfg["sources_version"] = SOURCES_VERSION
-            db.save_config(cfg)
         one = _PENDING_SQL.replace("WHERE t.processed=?", "WHERE t.id=?")
         requeued = []  # refused songs, tried again after the rest
         while True:
             # Re-read the queue each time, so songs heard meanwhile join it.
             queue = [r["id"] for r in conn.execute(_PENDING_SQL, (QUEUED,)).fetchall()]
-            fresh = [i for i in queue if i not in requeued]
             if not queue:
                 break
+            fresh = [i for i in queue if i not in requeued]
             if not fresh:
                 requeued.clear()  # everything left was refused once: start another round
                 fresh = queue
-            STATUS["total"] = len(queue)
             t = conn.execute(one, (fresh[0],)).fetchone()
-            STATUS["current"] = f"{t['artist']} - {t['title']}"
             try:
                 fetch_track(conn, cfg, t)
-                STATUS["done"] += 1
             except RateLimited as e:
                 requeued.append(t["id"])
-                STATUS["error"] = str(e)
-                log.info("%s; '%s' back in the queue", e, STATUS["current"])
+                log.info("%s; '%s - %s' back in the queue", e, t["artist"], t["title"])
     except LookupError_ as e:
-        STATUS["error"] = str(e)
         log.warning("fetching stopped, will retry later: %s", e)
-    except Exception as e:  # never take the collector down
-        STATUS["error"] = f"unexpected: {e}"
+    except Exception:  # never take the collector down
         log.exception("fetch failed")
     finally:
         conn.close()
-        STATUS.update(running=False, current="")
         _run_lock.release()
 
 
@@ -553,8 +538,7 @@ def requeue_untagged(conn):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    c = db.connect()
-    db.init_schema(c)
-    c.close()
+    with db.connect() as c:
+        db.init_schema(c)
     run_fetch()
-    print(STATUS, "processed:", process_fetched())
+    print("processed:", process_fetched())

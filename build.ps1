@@ -7,7 +7,6 @@ $py = Join-Path $env:USERPROFILE '.spotistats\venv\Scripts\python.exe'
 $work = Join-Path $env:TEMP 'spotistats-build'
 $src = $PSScriptRoot
 
-& $py -m pip install --quiet pyinstaller
 New-Item -ItemType Directory -Force $work | Out-Null
 
 function Write-VersionFile($path, $name, $description) {

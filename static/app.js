@@ -377,7 +377,8 @@ function barChart(host, points, { height = 190, labelEvery = 1, xLabel, tip }) {
     svg.addEventListener("mouseleave", () => { tipEl.hidden = true; svg.querySelectorAll(".bar.on").forEach((b) => b.classList.remove("on")); });
   };
   draw();
-  new ResizeObserver(() => { if (host.isConnected) draw(); }).observe(host);
+  const ro = new ResizeObserver(() => (host.isConnected ? draw() : ro.disconnect()));
+  ro.observe(host);
 }
 
 function chartCard(id, title, sub, controls) {
@@ -713,8 +714,8 @@ async function pollStatus() {
         }
       }
       if (!job.running && !pendingSongs) break;
-      // Jobs are short and watched closely; background lookups take seconds per song.
-      await new Promise((r) => setTimeout(r, job.running ? 700 : 5000));
+      // Jobs are watched closely; lookups take seconds per song, and a paused service minutes.
+      await new Promise((r) => setTimeout(r, job.running ? 700 : s.paused_min ? 60000 : 5000));
     }
   } catch { reveal($("#progress"), false); }
   polling = false;

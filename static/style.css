@@ -31,10 +31,7 @@
   --bronze: #b5763f;
   --shadow: 0 1px 2px rgba(31, 30, 29, .05), 0 4px 16px rgba(31, 30, 29, .04);
   /* Manrope (bundled in static/fonts, SIL OFL): one clean sans for everything. */
-  --display: "Manrope", "Segoe UI Variable Display", "Segoe UI", sans-serif;  /* big titles, numbers */
-  --serif: var(--display);                                                   /* headings, values */
-  --sans: "Manrope", "Segoe UI Variable Text", "Segoe UI", sans-serif;       /* body text */
-  --small: var(--sans);                                                      /* tiny labels, axes */
+  --font: "Manrope", "Segoe UI Variable Text", "Segoe UI", sans-serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -61,7 +58,7 @@ html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 var(--sans);
+  font: 14px/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
 }
 button, input, textarea { font: inherit; color: inherit; }
@@ -79,7 +76,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 }
 .brand {
   display: flex; align-items: center; gap: 10px;
-  font-family: var(--serif); font-size: 18px; font-weight: 700; letter-spacing: -.02em;
+  font-size: 18px; font-weight: 700; letter-spacing: -.02em;
   padding: 4px 10px 22px;
 }
 .brand img { width: 28px; height: 28px; display: block; }
@@ -132,21 +129,21 @@ main { overflow-y: auto; min-width: 0; scrollbar-gutter: stable both-edges; }  /
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(8px);
 }
-h1 { font-family: var(--display); font-weight: 700; font-size: 28px; margin: 0; letter-spacing: -.02em; }
-h2 { font-family: var(--serif); font-weight: 700; font-size: 19px; margin: 0; letter-spacing: -.01em; }
-.range { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+h1 { font-weight: 700; font-size: 28px; margin: 0; letter-spacing: -.02em; }
+h2 { font-weight: 700; font-size: 19px; margin: 0; letter-spacing: -.01em; }
+.range { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  transition: opacity .26s ease-out, transform .26s ease-out; }
 .seg {
   position: relative; display: inline-flex; padding: 3px; gap: 2px;
   background: var(--sidebar); border: 1px solid var(--border); border-radius: 10px;
 }
 .seg button {
-  border: 0; background: none; cursor: pointer; color: var(--muted);
+  position: relative; z-index: 1; border: 0; background: none; cursor: pointer; color: var(--muted);
   padding: 5px 11px; border-radius: 7px; font-size: 13px; white-space: nowrap;
 }
 .seg button:hover { color: var(--text); }
 /* No bold on the active button: a width change would shift the whole row. */
 .seg button.active { background: var(--card); color: var(--accent-strong); box-shadow: var(--shadow); }
-.seg button { position: relative; z-index: 1; }
 .seg.has-pill button.active { background: none; box-shadow: none; }
 .seg-pill {
   position: absolute; z-index: 0; border-radius: 7px; background: var(--card); box-shadow: var(--shadow);
@@ -159,29 +156,26 @@ h2 { font-family: var(--serif); font-weight: 700; font-size: 19px; margin: 0; le
 }
 .custom.open { max-width: 340px; opacity: 1; margin-left: 0; pointer-events: auto; }
 /* The date selector fades with the page on tab switches: out with the old page, in with the new. */
-.range { transition: opacity .26s ease-out, transform .26s ease-out; }
 .range.fading, .range.off { opacity: 0; pointer-events: none; transition-duration: .14s; transition-timing-function: ease; }
 .range.fading { transform: translateY(-3px); }
 .custom input {
   background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px;
 }
-.view { padding: 8px 36px 48px; max-width: 880px; margin: 0 auto; }
-
 /* Page transitions: old content fades out, new top-level blocks fade and rise in. */
-.view { transition: opacity .14s ease; }
+.view { padding: 8px 36px 48px; max-width: 880px; margin: 0 auto; transition: opacity .14s ease; }
 .view.fading { opacity: 0; }
 .view.animate > * { animation: view-in .26s ease-out both; }
 .view.animate > :nth-child(2) { animation-delay: .03s; }
 .view.animate > :nth-child(3) { animation-delay: .06s; }
 .view.animate > :nth-child(n+4) { animation-delay: .09s; }
-.view > .loading-inline { animation: fade-in .2s .25s both; }  /* only shows if loading is slow */
 #title { transition: opacity .26s ease-out; }
 #title.fading { opacity: 0; transition-duration: .14s; }
 nav button, .seg button, .update-btn, .link, .btn { transition: background-color .15s ease, color .15s ease, box-shadow .15s ease; }
 @keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) {
-  .view, #title, .seg-pill, .custom, .range, .reveal, .art img { transition: none; }
-  .view.animate > *, .bar .fill, .row-in, .chart svg.intro .bar { animation: none; }
+  .view, #title, .seg-pill, .custom, .range, .reveal, .art img, .cover { transition: none; }
+  .view.animate > *, .bar .fill, .row-in, .chart svg.intro .bar,
+  .progress-fill, .progress.indeterminate .progress-fill { animation: none; }
 }
 
 /* -------------------------------------------------------------- summary */
@@ -190,7 +184,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px;
 }
 .stat .label { font-size: 12px; color: var(--muted); }
-.stat .value { font-family: var(--display); font-size: 24px; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
+.stat .value { font-size: 24px; font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
 
 /* -------------------------------------------------------------- podiums */
 .podiums { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
@@ -209,10 +203,9 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .place .sub { font-size: 11.5px; color: var(--muted); width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .place .time { font-size: 12px; color: var(--accent-strong); font-weight: 600; margin: 2px 0 10px; }
 .step {
-  width: 100%; border-radius: 10px 10px 0 0; display: grid; place-items: center;
+  width: 100%; border-radius: 10px 10px 0 0; display: grid; place-items: start center; padding-top: 8px;
   background: var(--sidebar); border: 1px solid var(--border); border-bottom: 0;
 }
-.step { padding-top: 8px; place-items: start center; }
 .p1 .step { height: 60px; }
 .p2 .step { height: 44px; }
 .p3 .step { height: 32px; }
@@ -234,10 +227,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .art img.loaded { opacity: 1; }
 .art.round { border-radius: 50%; }
 .art.mosaic { display: grid; grid-template-columns: 1fr 1fr; }
-.art.placeholder {
-  display: grid; place-items: center; font-family: var(--serif); color: #fff;
-  font-size: 1.1em;
-}
+.art.placeholder { display: grid; place-items: center; color: #fff; font-size: 1.1em; }
 .place .art.placeholder { font-size: 28px; }
 .place .medal { width: 22px; height: 22px; font-size: 11px; }
 
@@ -247,7 +237,10 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   display: grid; grid-template-columns: 40px 48px minmax(0, 1fr) 80px minmax(120px, 220px);
   align-items: center; gap: 14px; padding: 9px 18px; border-top: 1px solid var(--border);
 }
-.row:first-child { border-top: 0; }
+.row:first-child, .hrow:first-child { border-top: 0; }
+.row:hover, .hrow:hover { background: color-mix(in srgb, var(--hover) 45%, transparent); }
+.row .name, .hrow .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .sub, .hrow .sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* history: one row per listen, grouped under day headings */
 .day-head { font-size: 13px; font-weight: 700; color: var(--muted); margin: 22px 4px 8px; letter-spacing: .01em; }
 .day-head:first-child { margin-top: 0; }
@@ -255,21 +248,13 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   display: grid; grid-template-columns: 48px 40px minmax(0, 1fr) auto;
   align-items: center; gap: 14px; padding: 8px 18px; border-top: 1px solid var(--border);
 }
-.hrow:first-child { border-top: 0; }
-.hrow:hover { background: color-mix(in srgb, var(--hover) 45%, transparent); }
 .hrow .when { font-size: 13px; color: var(--muted); }
 .hrow .art { width: 40px; font-size: 15px; }
-.hrow .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hrow .sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hrow .dur { font-size: 13px; font-weight: 600; text-align: right; }
-.row:hover { background: color-mix(in srgb, var(--hover) 45%, transparent); }
-.row .rank { font-family: var(--serif); font-size: 15px; font-weight: 600; color: var(--muted); text-align: left; margin-left: -6px;
+.row .rank { font-size: 15px; font-weight: 600; color: var(--muted); text-align: left; margin-left: -6px;
   font-variant-numeric: tabular-nums; white-space: nowrap; }
 .row .rank.r1 { color: var(--gold); } .row .rank.r2 { color: var(--silver); } .row .rank.r3 { color: var(--bronze); }
 .row .art { width: 48px; font-size: 18px; }
-.row .art.round { border-radius: 50%; }
-.row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .plays { font-size: 12.5px; color: var(--muted); text-align: right; white-space: nowrap; }
 .bar { display: flex; flex-direction: column; gap: 4px; }
 .bar .time { font-size: 13px; font-weight: 600; text-align: right; }
@@ -301,7 +286,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .hero { text-align: center; padding: 8px 0 var(--gap); }
 .hero-kicker { color: var(--muted); font-size: 14px; }
 .hero-number {
-  font-family: var(--display); font-size: 60px; font-weight: 700; line-height: 1.1; letter-spacing: -.035em;
+  font-size: 60px; font-weight: 700; line-height: 1.1; letter-spacing: -.035em;
   color: var(--accent-strong); margin: 4px 0 6px;
 }
 .hero-sub { color: var(--muted); font-size: 15px; }
@@ -310,7 +295,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .hero-unit { font-size: .42em; font-weight: 600; letter-spacing: 0; margin-left: .18em; color: var(--accent); }
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: var(--gap); }
 .tiles .value { font-size: 24px; }
-.tiles .of { font-family: var(--sans); font-size: 13px; color: var(--muted); }
+.tiles .of { font-size: 13px; color: var(--muted); }
 .facts {
   list-style: none; margin: 0 0 var(--gap); padding: 16px 20px; display: grid; gap: 6px;
   background: var(--card); border: 1px solid var(--border); border-radius: 14px; color: var(--muted);
@@ -324,8 +309,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .chart svg { display: block; overflow: visible; stroke: none; fill: none; }
 .chart .grid { stroke: var(--border); stroke-width: 1; }
 .chart .axis { stroke: var(--faint); stroke-width: 1; }
-.chart .tick { fill: var(--muted); font-size: 11px; font-family: var(--small); }
-.stat .label, .place .sub, .update-when, .tooltip, .seg.small button, .chart-sub { font-family: var(--small); }
+.chart .tick { fill: var(--muted); font-size: 11px; }
 /* Stats read better with even-height, equal-width figures (keep them that way whatever the font). */
 .stat .value, .hero-number, .bar .time, .row .plays, .row .rank, .place .time, .chart .tick, .tooltip,
 .summary, .tiles, .update-when, #progress-pct, .hrow .when, .hrow .dur, .result { font-variant-numeric: lining-nums tabular-nums; }
@@ -361,7 +345,6 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .actions { display: flex; gap: 10px; align-items: center; }
 .saved { color: var(--accent); font-size: 13px; }
-a { color: var(--accent); }
 
 /* -------------------------------------------------------- progress banner */
 .progress {
@@ -389,11 +372,6 @@ a { color: var(--accent); }
 .progress.indeterminate .progress-fill { width: 35% !important; animation: stripes .8s linear infinite, sweep 1.4s ease-in-out infinite; }
 @keyframes stripes { to { background-position: 16px 0; } }
 @keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
-@keyframes drop-in { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) {
-  .progress-fill, .progress.indeterminate .progress-fill { animation: none; }
-  .cover { transition: none; }
-}
 
 /* ---------------------------------------------------------- loading cover */
 .cover {
@@ -403,9 +381,8 @@ a { color: var(--accent); }
 .cover.show { opacity: 1; }
 .loading-inline {
   display: flex; align-items: center; justify-content: center; gap: 10px; padding: 80px 0;
-  color: var(--muted); animation: fade-in .2s .15s both;  /* only visible if loading takes a moment */
+  color: var(--muted); animation: fade-in .2s .25s both;  /* only visible if loading takes a moment */
 }
-@keyframes pulse { 50% { transform: scale(.92); opacity: .75; } }
 @keyframes fade-in { from { opacity: 0; } }
 
 /* ------------------------------------------------------------- data card */

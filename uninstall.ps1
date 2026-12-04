@@ -7,5 +7,5 @@ Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" 
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'SpotiStats songCollector.lnk') -ErrorAction SilentlyContinue
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SpotiStats.lnk') -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $root 'bin'), (Join-Path $root 'app') -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $root 'bin') -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "SpotiStats removed. Your data is still in $root"

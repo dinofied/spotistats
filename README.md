@@ -54,9 +54,10 @@ The work is split so the collector stays light and the app never waits on the ne
 
 Requests wait in one queue per service, with wide gaps well under each limit: MusicBrainz
 1 every 2 seconds, Apple 10 a minute, Deezer 1 a second. If a service still refuses a
-request, it goes back in line and that service's queue waits longer before trying again:
-whatever the service asks for, else 1, 2, 4, 8... minutes (up to 30). The timers are kept
-on disk, so a restart can't send a burst. Settings has a button to retry songs that
+request, the song goes back in line and that service gets nothing for 30 minutes (longer
+if it asks for longer). The queue, the answers saved so far and the timers are all kept on
+disk, so turning your PC off loses nothing: the collector picks up where it left off at the
+next login, and a restart can't send a burst. Settings has a button to retry songs that
 found nothing.
 
 ## Moving your data to another PC
@@ -112,4 +113,3 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | `server.py` / `app.py` | local web server (127.0.0.1 only) and the app window |
 | `static/` | the interface (plain HTML/CSS/JS); `static/fonts/` holds the bundled Manrope font (SIL Open Font License, see `OFL.txt`) |
 | `build.ps1` | builds the two .exe files with PyInstaller |
-| `make_icon.py` | redraws the logo and icon |

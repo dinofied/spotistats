@@ -1,6 +1,6 @@
 # Creates the Python environment in %USERPROFILE%\.spotistats\venv.
 # (Kept outside the project folder: long folder paths break the Windows media DLL.)
-# Called automatically by install.ps1; you can also run it on its own.
+# Called by install.ps1 (also installs any new requirements); you can run it on its own too.
 $ErrorActionPreference = 'Stop'
 $venv = Join-Path $env:USERPROFILE '.spotistats\venv'
 
@@ -30,8 +30,8 @@ if (-not (Test-Path (Join-Path $venv 'Scripts\python.exe'))) {
     if ([version]$ver -lt [version]'3.10') { throw "Python $ver is too old; SpotiStats needs 3.10 or newer (3.12 recommended)." }
     Write-Host "Creating environment with Python $ver ($python)"
     & $python -m venv $venv
+    & (Join-Path $venv 'Scripts\python.exe') -m pip install --quiet --upgrade pip
 }
-& (Join-Path $venv 'Scripts\python.exe') -m pip install --quiet --upgrade pip
 & (Join-Path $venv 'Scripts\python.exe') -m pip install --quiet -r (Join-Path $PSScriptRoot 'requirements.txt')
 if ($LASTEXITCODE) { throw 'Installing Python packages failed.' }
 Write-Host "Environment ready: $venv"

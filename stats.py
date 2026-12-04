@@ -6,9 +6,6 @@ time counts towards every one of its tags.
 import calendar
 from datetime import datetime, timedelta
 
-RANGES = {"24h", "7d", "30d", "3m", "6m", "12m", "all", "custom"}
-
-
 def _months_back(dt, n):
     """dt moved n months earlier (negative n = later), clamping the day."""
     y, m0 = divmod(dt.year * 12 + dt.month - 1 - n, 12)
@@ -16,29 +13,21 @@ def _months_back(dt, n):
     return dt.replace(year=y, month=m, day=min(dt.day, calendar.monthrange(y, m)[1]))
 
 
-def _day(text, end=False):
-    """'YYYY-MM-DD' -> that day's start. Also takes 'YYYY-MM' (older saved ranges):
-    the month's first day, or with end=True its last day."""
-    parts = [int(p) for p in text.split("-")[:3]]
-    if len(parts) == 3:
-        return datetime(*parts)
-    y, m = parts
-    return datetime(y, m, calendar.monthrange(y, m)[1] if end else 1)
+def _day(text):
+    """'YYYY-MM-DD' -> the start of that day."""
+    return datetime.strptime(text, "%Y-%m-%d")
 
 
 def resolve_range(rng, start=None, end=None):
     """Returns (start_ts, end_ts) in unix seconds, local time; end exclusive."""
     now = datetime.now()
-    if rng == "24h":
-        return int(now.timestamp()) - 86400, int(now.timestamp()) + 1
-    if rng == "7d":
-        return int(now.timestamp()) - 7 * 86400, int(now.timestamp()) + 1
-    if rng == "30d":
-        return int(now.timestamp()) - 30 * 86400, int(now.timestamp()) + 1
+    end_ts = int(now.timestamp()) + 1
+    if rng in ("24h", "7d", "30d"):
+        return end_ts - 1 - {"24h": 1, "7d": 7, "30d": 30}[rng] * 86400, end_ts
     if rng in ("3m", "6m", "12m"):
-        return int(_months_back(now, int(rng[:-1])).timestamp()), int(now.timestamp()) + 1
+        return int(_months_back(now, int(rng[:-1])).timestamp()), end_ts
     if rng == "custom" and start and end:
-        a, b = _day(start), _day(end, end=True)
+        a, b = _day(start), _day(end)
         if b < a:
             a, b = b, a
         b += timedelta(days=1)  # `end` is included: stop at the start of the next day
@@ -49,8 +38,7 @@ def resolve_range(rng, start=None, end=None):
 def summary(conn, a, b):
     row = conn.execute(
         """SELECT COALESCE(SUM(l.ms_listened),0) AS ms, COUNT(*) AS plays,
-                  COUNT(DISTINCT l.track_id) AS tracks, COUNT(DISTINCT t.artist_id) AS artists,
-                  MIN(l.started_at) AS first, MAX(l.started_at) AS last
+                  COUNT(DISTINCT l.track_id) AS tracks, COUNT(DISTINCT t.artist_id) AS artists
            FROM listens l JOIN tracks t ON t.id=l.track_id
            WHERE l.started_at>=? AND l.started_at<?""",
         (a, b),
@@ -284,7 +272,6 @@ def insights(conn, a, b, bucket="auto"):
         "plays": len(rows),
         "songs": len(in_range),
         "new_songs": new_songs,
-        "span_days": round(span_days, 2),
         "avg_ms_per_day": int(total / span_days) if rows else 0,
         "active_days": len(by_day),
         "range_days": (end.date() - start.date()).days + 1,  # calendar days the range touches
