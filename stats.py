@@ -6,7 +6,7 @@ time counts towards every one of its tags.
 import calendar
 from datetime import datetime, timedelta
 
-RANGES = {"24h", "30d", "3m", "6m", "12m", "all", "custom"}
+RANGES = {"24h", "7d", "30d", "3m", "6m", "12m", "all", "custom"}
 
 
 def _months_back(dt, n):
@@ -31,6 +31,8 @@ def resolve_range(rng, start=None, end=None):
     now = datetime.now()
     if rng == "24h":
         return int(now.timestamp()) - 86400, int(now.timestamp()) + 1
+    if rng == "7d":
+        return int(now.timestamp()) - 7 * 86400, int(now.timestamp()) + 1
     if rng == "30d":
         return int(now.timestamp()) - 30 * 86400, int(now.timestamp()) + 1
     if rng in ("3m", "6m", "12m"):

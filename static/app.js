@@ -286,7 +286,7 @@ async function renderHistory(token) {
 }
 
 // --------------------------------------------------------------- insights
-const RANGE_WORDS = { "24h": "in the last 24 hours", "30d": "in the last 30 days", "3m": "in the last 3 months", "6m": "in the last 6 months",
+const RANGE_WORDS = { "24h": "in the last 24 hours", "7d": "in the last 7 days", "30d": "in the last 30 days", "3m": "in the last 3 months", "6m": "in the last 6 months",
   "12m": "in the last 12 months", all: "since you started tracking" };
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const BUCKET_NAMES = { hour: "Hour", day: "Day", week: "Week", month: "Month" };
