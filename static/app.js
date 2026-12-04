@@ -171,7 +171,7 @@ function rowHtml(it, idx, kind, max, sort = "time") {
   const r = idx + 1;
   const [main, side] = sort === "plays" ? [plural(it.plays, "play"), fmtTime(it.ms)] : [fmtTime(it.ms), plural(it.plays, "play")];
   return `<div class="row">
-    <div class="rank${r <= 3 ? " r" + r : ""}">${r},</div>
+    <div class="rank${r <= 3 ? " r" + r : ""}">${r}.</div>
     ${art(it, kind)}
     <div style="min-width:0"><div class="name">${esc(it.name)}</div><div class="sub">${esc(it.sub)}</div></div>
     <div class="plays">${side}</div>

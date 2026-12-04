@@ -15,11 +15,12 @@
   --silver: #9fa3a8;
   --bronze: #b5763f;
   --shadow: 0 1px 2px rgba(31, 30, 29, .05), 0 4px 16px rgba(31, 30, 29, .04);
-  /* Neue Helvetica everywhere. It isn't part of Windows: used when installed, otherwise
-     Helvetica, then Arial (the closest font Windows ships). */
-  --helvetica: "Neue Helvetica", "Helvetica Neue", "HelveticaNeue", "Neue Haas Grotesk Text Pro", Helvetica, Arial, sans-serif;
-  --serif: var(--helvetica);
-  --sans: var(--helvetica);
+  /* Sitka (ships with Windows 10/11): a warm, print-like serif made for screens, with
+     optical sizes for each job. Georgia/Palatino stand in elsewhere. */
+  --display: "Sitka Display", "Sitka Heading", "Iowan Old Style", Georgia, serif;   /* big titles, numbers */
+  --serif: "Sitka Heading", "Sitka Subheading", "Iowan Old Style", Georgia, serif;  /* headings, values */
+  --sans: "Sitka Text", "Iowan Old Style", "Palatino Linotype", Georgia, serif;     /* body text */
+  --small: "Sitka Small", "Sitka Text", Georgia, serif;                             /* tiny labels, axes */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -117,7 +118,7 @@ main { overflow-y: auto; min-width: 0; scrollbar-gutter: stable both-edges; }  /
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(8px);
 }
-h1 { font-family: var(--serif); font-weight: 500; font-size: 30px; margin: 0; letter-spacing: -.015em; }
+h1 { font-family: var(--display); font-weight: 500; font-size: 30px; margin: 0; letter-spacing: -.015em; }
 h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; margin: 0; }
 .range { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
 .seg {
@@ -175,7 +176,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px;
 }
 .stat .label { font-size: 12px; color: var(--muted); }
-.stat .value { font-family: var(--serif); font-size: 26px; line-height: 1.25; }
+.stat .value { font-family: var(--display); font-size: 26px; line-height: 1.25; }
 
 /* -------------------------------------------------------------- podiums */
 .podiums { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
@@ -272,7 +273,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .hero { text-align: center; padding: 8px 0 var(--gap); }
 .hero-kicker { color: var(--muted); font-size: 14px; }
 .hero-number {
-  font-family: var(--serif); font-size: 64px; line-height: 1.1; letter-spacing: -.02em;
+  font-family: var(--display); font-size: 64px; line-height: 1.1; letter-spacing: -.02em;
   color: var(--accent-strong); margin: 4px 0 6px;
 }
 .hero-sub { color: var(--muted); font-size: 15px; }
@@ -292,7 +293,11 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .chart svg { display: block; overflow: visible; stroke: none; fill: none; }
 .chart .grid { stroke: var(--border); stroke-width: 1; }
 .chart .axis { stroke: var(--faint); stroke-width: 1; }
-.chart .tick { fill: var(--muted); font-size: 11px; font-family: var(--sans); }
+.chart .tick { fill: var(--muted); font-size: 11px; font-family: var(--small); }
+.stat .label, .place .sub, .update-when, .tooltip, .seg.small button, .chart-sub { font-family: var(--small); }
+/* Stats read better with even-height, equal-width figures (Sitka defaults to old-style ones). */
+.stat .value, .hero-number, .bar .time, .row .plays, .row .rank, .place .time, .chart .tick, .tooltip,
+.summary, .tiles, .update-when, .ls-label, #progress-pct, .result { font-variant-numeric: lining-nums tabular-nums; }
 .chart .bar { fill: var(--accent); transition: fill .12s ease; }
 .chart svg.intro .bar { transform-box: fill-box; transform-origin: bottom; animation: grow-y .55s cubic-bezier(.2,.7,.2,1) both; }
 @keyframes grow-y { from { transform: scaleY(0); } }
