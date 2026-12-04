@@ -436,9 +436,24 @@ function showResult(job, error) {
 
 // ---------------------------------------------------------------- routing
 let renderToken = 0;
-async function render({ quiet = false } = {}) {
+// Page switches: the old page fades out, the new one fades in (style.css: .fading, .animate).
+const FADE_MS = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 140;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function render({ quiet = false, resetScroll = false } = {}) {
   const token = ++renderToken;
-  $("#title").textContent = TITLES[state.view];
+  const title = $("#title");
+  if (!quiet && view.childElementCount && FADE_MS) {
+    view.classList.add("fading");
+    if (title.textContent !== TITLES[state.view]) title.classList.add("fading");
+    await sleep(FADE_MS);
+    if (token !== renderToken) return;  // another switch started meanwhile
+  }
+  if (resetScroll) $("main").scrollTop = 0;
+  title.textContent = TITLES[state.view];
+  title.classList.remove("fading");
+  view.classList.toggle("animate", !quiet);  // automatic reloads swap in place without animating
+  view.classList.remove("fading");
   $("#range").style.visibility = state.view === "settings" ? "hidden" : "visible";
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
   document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("active", b.dataset.range === state.range));
@@ -465,7 +480,7 @@ async function render({ quiet = false } = {}) {
   }
 }
 
-function go(v) { state.view = v; saveState(); render(); $("main").scrollTop = 0; }
+function go(v) { state.view = v; saveState(); render({ resetScroll: true }); }
 
 $("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) go(b.dataset.view); });
 view.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(b.dataset.go); });
