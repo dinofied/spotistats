@@ -355,7 +355,6 @@ async function renderSettings(token) {
     </div>
     <div class="actions">
       <button class="btn primary" id="save">Save</button>
-      <button class="btn" id="refresh">Look up new songs now</button>
       ${s.untagged ? `<button class="btn" id="retry">Retry ${plural(s.untagged, "song")} without genres</button>` : ""}
       <span class="saved" id="saved"></span>
     </div>
@@ -389,7 +388,6 @@ async function renderSettings(token) {
     } catch { $("#saved").textContent = "Couldn't save"; }
     setTimeout(() => { const el = $("#saved"); if (el) el.textContent = ""; }, 2500);
   };
-  $("#refresh").onclick = async () => { await api("/api/refresh", { method: "POST" }); pollStatus(); };
   const retry = $("#retry");
   if (retry) retry.onclick = async () => {
     retry.disabled = true;
@@ -443,7 +441,7 @@ function showResult(job, error) {
 
 // ---------------------------------------------------------------- routing
 let renderToken = 0;
-async function render() {
+async function render({ quiet = false } = {}) {
   const token = ++renderToken;
   $("#title").textContent = TITLES[state.view];
   $("#range").style.visibility = state.view === "settings" ? "hidden" : "visible";
@@ -461,7 +459,7 @@ async function render() {
     updateLoadingScreen();
     return;
   }
-  view.innerHTML = `<div class="loading-inline"><span class="spinner"></span>Loading…</div>`;
+  if (!quiet) view.innerHTML = `<div class="loading-inline"><span class="spinner"></span>Loading…</div>`;
   try {
     if (state.view === "home") await renderHome(token);
     else if (state.view === "insights") await renderInsights(token);
@@ -582,13 +580,50 @@ async function pollStatus() {
   polling = false;
 }
 
+// ------------------------------------------------------------- updating
+// Every 5 minutes: if the collector wrote anything new, look up new songs (if any)
+// and reload the stats. "Update now" does the same immediately.
+const AUTO_MS = 5 * 60 * 1000;
+let dataVersion = null, lastUpdate = Date.now();
+
+function updateWhen() {
+  const min = Math.floor((Date.now() - lastUpdate) / 60000);
+  $("#update-when").textContent = min < 1 ? "Updated just now" : `Updated ${min} min ago`;
+}
+
+async function update({ manual = false } = {}) {
+  const btn = $("#update");
+  btn.disabled = true; btn.classList.add("spinning");
+  try {
+    const ch = await api("/api/changes");
+    const changed = ch.version !== dataVersion;
+    dataVersion = ch.version;
+    if (ch.pending) {
+      // New songs: look them up; the loading screen shows, then fresh stats.
+      await api("/api/refresh", { method: "POST" });
+      pollStatus();
+    } else if ((manual || changed) && state.view !== "settings") {
+      render({ quiet: !manual });  // automatic reloads swap in place, no loading flash
+    }
+    lastUpdate = Date.now();
+  } catch {}
+  updateWhen();
+  setTimeout(() => { btn.disabled = false; btn.classList.remove("spinning"); }, manual ? 600 : 0);
+}
+
+$("#update").addEventListener("click", () => update({ manual: true }));
+setInterval(() => update(), AUTO_MS);
+setInterval(updateWhen, 30 * 1000);
+
 // Check the lookup state before showing anything, so stale stats never flash up.
 (async () => {
   try {
     const s = await api("/api/status");
     lookup = s.lookup;
     lookupBusy = !!(lookup.running || lookup.starting);
+    dataVersion = (await api("/api/changes")).version;
   } catch {}
+  updateWhen();
   render();
   pollStatus();
 })();

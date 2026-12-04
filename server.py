@@ -93,6 +93,11 @@ class Handler(BaseHTTPRequestHandler):
                     "summary": stats.summary(c, a, b),
                     "items": stats.TOP[m.group(1)](c, a, b, limit, offset),
                 })
+            if path == "/api/changes":  # cheap fingerprint of what the collector has written
+                c = conn()
+                n, last, ms = c.execute("SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(ms_listened), 0) FROM listens").fetchone()
+                pending = c.execute("SELECT COUNT(*) FROM tracks WHERE processed=0").fetchone()[0]
+                return self.send_json({"version": f"{n}-{last}-{ms}", "pending": pending})
             if path == "/api/status":
                 return self.send_json({"lookup": enrich.STATUS, "job": portable.JOB})
             if path == "/api/export/download":  # browser fallback: plain download
