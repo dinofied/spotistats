@@ -1,0 +1,450 @@
+"use strict";
+
+const TITLES = { insights: "Insights", home: "Home", songs: "Songs", artists: "Artists", genres: "Genres", settings: "Settings" };
+const NARROW = new Set(["insights", "home", "settings"]);
+const PAGE = 100;
+
+const state = loadState();
+const $ = (sel) => document.querySelector(sel);
+const view = $("#view");
+
+// ------------------------------------------------------------------ state
+function loadState() {
+  const s = { view: "home", range: "30d", from: "", to: "" };
+  try { Object.assign(s, JSON.parse(localStorage.getItem("spotistats") || "{}")); } catch {}
+  return s;
+}
+function saveState() {
+  try { localStorage.setItem("spotistats", JSON.stringify(state)); } catch {}
+}
+function rangeQuery() {
+  const p = new URLSearchParams({ range: state.range });
+  if (state.range === "custom") { p.set("from", state.from); p.set("to", state.to); }
+  return p.toString();
+}
+
+// ---------------------------------------------------------------- helpers
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) throw new Error(`${res.status} ${path}`);
+  return res.json();
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function fmtTime(ms) {
+  const totalMin = Math.round(ms / 60000);
+  if (totalMin < 1) return `${Math.round(ms / 1000)}s`;
+  const h = Math.floor(totalMin / 60), m = totalMin % 60;
+  if (h >= 100) return `${h.toLocaleString()}h`;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
+
+function hue(text) {
+  let h = 0;
+  for (const c of String(text)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+function initials(text) {
+  return String(text).replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2)
+    .map((w) => w[0]).join("").toUpperCase() || "♪";
+}
+
+/** Album art for songs, round art for artists, a 2x2 mosaic for genres. */
+function art(item, kind) {
+  const covers = item.covers || [];
+  const round = kind === "artists" ? " round" : "";
+  if (kind === "genres" && covers.length > 1) {
+    const four = [0, 1, 2, 3].map((i) => covers[i % covers.length]);
+    return `<div class="art mosaic">${four.map((c) => `<img src="/covers/${esc(c)}" alt="" loading="lazy">`).join("")}</div>`;
+  }
+  if (covers.length) return `<div class="art${round}"><img src="/covers/${esc(covers[0])}" alt="" loading="lazy"></div>`;
+  const h = hue(item.name);
+  return `<div class="art placeholder${round}" style="background:linear-gradient(135deg,hsl(${h} 32% 46%),hsl(${(h + 40) % 360} 38% 34%))">${esc(initials(item.name))}</div>`;
+}
+
+function emptyState(title, text) {
+  return `<div class="empty-state"><h2>${esc(title)}</h2><div>${esc(text)}</div></div>`;
+}
+
+// ------------------------------------------------------------------- home
+function summaryStrip(s) {
+  return `<div class="summary">
+    <div class="stat"><div class="label">Time listened</div><div class="value">${fmtTime(s.ms)}</div></div>
+    <div class="stat"><div class="label">Plays</div><div class="value">${s.plays.toLocaleString()}</div></div>
+    <div class="stat"><div class="label">Songs</div><div class="value">${s.tracks.toLocaleString()}</div></div>
+    <div class="stat"><div class="label">Artists</div><div class="value">${s.artists.toLocaleString()}</div></div>
+  </div>`;
+}
+
+function podium(kind, items) {
+  const order = [1, 0, 2]; // #2 left, #1 middle, #3 right
+  const places = order.map((i) => {
+    const it = items[i];
+    const p = `p${i + 1}`;
+    if (!it) {
+      return `<div class="place ${p} empty"><div class="art"></div><div class="name">&nbsp;</div>
+        <div class="sub">&nbsp;</div><div class="time">&nbsp;</div><div class="step"><div class="medal">${i + 1}</div></div></div>`;
+    }
+    return `<div class="place ${p}" title="${esc(it.name)}">
+      ${art(it, kind)}
+      <div class="name">${esc(it.name)}</div>
+      <div class="sub">${esc(it.sub)}</div>
+      <div class="time">${fmtTime(it.ms)}</div>
+      <div class="step"><div class="medal">${i + 1}</div></div>
+    </div>`;
+  });
+  return `<div class="card">
+    <div class="card-head"><h2>Top ${TITLES[kind].toLowerCase()}</h2>
+      <button class="link" data-go="${kind}">See all</button></div>
+    <div class="podium">${places.join("")}</div>
+  </div>`;
+}
+
+async function renderHome() {
+  const d = await api(`/api/home?${rangeQuery()}`);
+  if (!d.summary.plays) {
+    view.innerHTML = emptyState("No listening data for this period",
+      "Play something on Spotify, or pick a different time range.");
+    return;
+  }
+  let note = "";
+  if (d.summary.pending_tracks) note = `<p class="note">${plural(d.summary.pending_tracks, "song")} still waiting for tag lookup, so genres may change.</p>`;
+  view.innerHTML = summaryStrip(d.summary) +
+    `<div class="podiums">${podium("songs", d.songs)}${podium("artists", d.artists)}${podium("genres", d.genres)}</div>` + note;
+}
+
+// ------------------------------------------------------------------ lists
+function rowHtml(it, idx, kind, max) {
+  const pct = max ? Math.max(2, (it.ms / max) * 100) : 0;
+  const r = idx + 1;
+  return `<div class="row">
+    <div class="rank${r <= 3 ? " r" + r : ""}">${r}</div>
+    ${art(it, kind)}
+    <div style="min-width:0"><div class="name">${esc(it.name)}</div><div class="sub">${esc(it.sub)}</div></div>
+    <div class="plays">${plural(it.plays, "play")}</div>
+    <div class="bar"><div class="time">${fmtTime(it.ms)}</div><div class="track"><div class="fill" style="width:${pct}%"></div></div></div>
+  </div>`;
+}
+
+async function renderList(kind) {
+  const d = await api(`/api/top/${kind}?${rangeQuery()}&limit=${PAGE}&offset=0`);
+  if (!d.items.length) {
+    const extra = kind === "genres" && d.summary.plays
+      ? "Your songs in this period have no tags yet. They are looked up when the app opens."
+      : "Play something on Spotify, or pick a different time range.";
+    view.innerHTML = emptyState("No listening data for this period", extra);
+    return;
+  }
+  const items = d.items.slice();
+  const max = items[0].ms;
+  const footer = [];
+  if (kind === "genres") {
+    footer.push("Each song's full listening time counts toward every genre it's tagged with, so genre totals add up to more than your total time.");
+    if (d.summary.untagged_ms) footer.push(`${fmtTime(d.summary.untagged_ms)} of listening is on songs with no tags found anywhere.`);
+  }
+  view.innerHTML = `<div class="list" id="list">${items.map((it, i) => rowHtml(it, i, kind, max)).join("")}</div>
+    ${items.length === PAGE ? `<button class="btn more" id="more">Show more</button>` : ""}
+    ${footer.map((f) => `<p class="note">${esc(f)}</p>`).join("")}`;
+
+  const more = $("#more");
+  if (more) more.onclick = async () => {
+    more.disabled = true;
+    const next = await api(`/api/top/${kind}?${rangeQuery()}&limit=${PAGE}&offset=${items.length}`);
+    $("#list").insertAdjacentHTML("beforeend",
+      next.items.map((it, i) => rowHtml(it, items.length + i, kind, max)).join(""));
+    items.push(...next.items);
+    if (next.items.length < PAGE) more.remove(); else more.disabled = false;
+  };
+}
+
+// --------------------------------------------------------------- insights
+const RANGE_WORDS = { "30d": "in the last 30 days", "3m": "in the last 3 months", "6m": "in the last 6 months",
+  "12m": "in the last 12 months", all: "since you started tracking" };
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const BUCKET_NAMES = { hour: "Hour", day: "Day", week: "Week", month: "Month" };
+
+function rangeWords() {
+  if (state.range !== "custom") return RANGE_WORDS[state.range];
+  const f = (ym) => new Date(ym + "-01T00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" });
+  return state.from === state.to ? `in ${f(state.from)}` : `from ${f(state.from)} to ${f(state.to)}`;
+}
+const hourLabel = (h) => `${String(h).padStart(2, "0")}:00`;
+
+function bucketLabel(t, bucket, short) {
+  const d = new Date(t * 1000);
+  if (bucket === "hour") return short ? hourLabel(d.getHours())
+    : `${d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}, ${hourLabel(d.getHours())}`;
+  if (bucket === "day") return d.toLocaleDateString(undefined, short ? { month: "short", day: "numeric" }
+    : { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  if (bucket === "week") return short ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    : `Week of ${d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+  return d.toLocaleDateString(undefined, short ? { month: "short", year: "2-digit" } : { month: "long", year: "numeric" });
+}
+
+/** Nice y-axis ticks for a duration in ms: returns {step, unit, fmt}. */
+function durationTicks(max) {
+  const hourMode = max >= 2 * 3600000;
+  const unit = hourMode ? 3600000 : 60000;
+  const raw = Math.max(max / unit / 3, 1e-9);
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * pow >= raw) || 10) * pow;
+  return { step: step * unit, fmt: (v) => `${+(v / unit).toFixed(2)}${hourMode ? "h" : "m"}` };
+}
+
+/** Single-series bar chart (SVG): thin bars, 4px rounded data ends, 2px gaps, hover tooltip. */
+function barChart(host, points, { height = 190, labelEvery = 1, xLabel, tip }) {
+  const draw = () => {
+    const W = Math.max(host.clientWidth, 280), H = height;
+    const pad = { l: 44, r: 8, t: 10, b: 26 };
+    const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+    const max = Math.max(...points.map((p) => p.ms), 1);
+    const { step, fmt } = durationTicks(max);
+    const top = Math.ceil(max / step) * step;
+    const slot = iw / points.length;
+    const gap = slot > 4 ? 2 : slot > 2 ? 1 : 0;
+    const bw = Math.max(slot - gap, 0.6);
+    const y = (v) => pad.t + ih - (v / top) * ih;
+    let grid = "";
+    for (let v = 0; v <= top + 1; v += step) {
+      grid += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>
+        <text class="tick" x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`;
+    }
+    let bars = "", hits = "", labels = "";
+    points.forEach((p, i) => {
+      const x = pad.l + i * slot + gap / 2;
+      const h = (p.ms / top) * ih;
+      if (h > 0) {
+        const r = Math.min(4, bw / 2, h);
+        const yb = pad.t + ih, yt = yb - h;
+        bars += `<path class="bar" data-i="${i}" d="M${x} ${yb}V${yt + r}Q${x} ${yt} ${x + r} ${yt}H${x + bw - r}Q${x + bw} ${yt} ${x + bw} ${yt + r}V${yb}Z"/>`;
+      }
+      hits += `<rect class="hit" data-i="${i}" x="${pad.l + i * slot}" y="${pad.t}" width="${slot}" height="${ih}"/>`;
+      if (i % labelEvery === 0) labels += `<text class="tick" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${esc(xLabel(p, i))}</text>`;
+    });
+    host.innerHTML = `<svg width="${W}" height="${H}" role="img">${grid}<line class="axis" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>${bars}${labels}${hits}</svg><div class="tooltip" hidden></div>`;
+    const tipEl = host.querySelector(".tooltip");
+    const svg = host.querySelector("svg");
+    svg.addEventListener("mousemove", (e) => {
+      const hit = e.target.closest(".hit");
+      svg.querySelectorAll(".bar.on").forEach((b) => b.classList.remove("on"));
+      if (!hit) { tipEl.hidden = true; return; }
+      const i = +hit.dataset.i;
+      svg.querySelector(`.bar[data-i="${i}"]`)?.classList.add("on");
+      tipEl.innerHTML = tip(points[i], i);
+      tipEl.hidden = false;
+      const box = host.getBoundingClientRect();
+      let left = e.clientX - box.left + 12;
+      if (left + tipEl.offsetWidth > box.width) left = e.clientX - box.left - tipEl.offsetWidth - 12;
+      tipEl.style.left = `${left}px`;
+      tipEl.style.top = `${Math.max(0, e.clientY - box.top - tipEl.offsetHeight - 8)}px`;
+    });
+    svg.addEventListener("mouseleave", () => { tipEl.hidden = true; svg.querySelectorAll(".bar.on").forEach((b) => b.classList.remove("on")); });
+  };
+  draw();
+  new ResizeObserver(() => { if (host.isConnected) draw(); }).observe(host);
+}
+
+function chartCard(id, title, sub, controls, rows) {
+  return `<div class="card chart-card">
+    <div class="card-head"><div><h2>${esc(title)}</h2>${sub ? `<div class="chart-sub">${esc(sub)}</div>` : ""}</div>${controls || ""}</div>
+    <div class="chart" id="${id}"></div>
+    <details class="table-view"><summary>Show as table</summary>
+      <div class="tv-scroll"><table><thead><tr><th>${esc(rows.head)}</th><th>Time listened</th></tr></thead>
+      <tbody>${rows.body.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${fmtTime(v)}</td></tr>`).join("")}</tbody></table></div>
+    </details>
+  </div>`;
+}
+
+async function renderInsights() {
+  const d = await api(`/api/insights?${rangeQuery()}&bucket=${state.bucket || "auto"}`);
+  if (!d.plays) {
+    view.innerHTML = emptyState("No listening data for this period", "Play something on Spotify, or pick a different time range.");
+    return;
+  }
+  const hours = d.total_ms / 3600000;
+  const headline = hours >= 1 ? `${Math.round(hours).toLocaleString()} hours` : fmtTime(d.total_ms);
+  const dayEquiv = d.total_ms / 86400000;
+  const equiv = dayEquiv >= 1 ? `That's ${dayEquiv.toFixed(1)} days of nonstop music` : `That's ${Math.round(d.total_ms / 60000)} minutes of music`;
+  const tiles = [
+    ["Per day on average", fmtTime(d.avg_ms_per_day)],
+    ["Days you listened", `${d.active_days} <span class="of">of ${d.range_days}</span>`],
+    ["Longest streak", plural(d.longest_streak, "day")],
+    ["Favorite hour", d.peak_hour == null ? "–" : hourLabel(d.peak_hour)],
+    ["Favorite day", d.peak_weekday == null ? "–" : WEEKDAYS[d.peak_weekday]],
+    ["New songs found", d.new_songs.toLocaleString()],
+  ];
+  const facts = [];
+  if (d.busiest_day) facts.push(`Your biggest day was <b>${new Date(d.busiest_day.date + "T00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</b>, with <b>${fmtTime(d.busiest_day.ms)}</b> of listening.`);
+  if (d.top_genre) facts.push(`<b>${esc(d.top_genre.name)}</b> was part of ${Math.round(d.top_genre.share * 100)}% of your listening time.`);
+  if (d.current_streak > 1) facts.push(`You're on a <b>${d.current_streak}-day</b> listening streak.`);
+  facts.push(`${plural(d.plays, "play")} across ${plural(d.songs, "different song")}.`);
+
+  const seg = `<div class="seg small" id="bucket">${["hour", "day", "week", "month"].map((b) =>
+    `<button data-bucket="${b}" class="${d.bucket === b ? "active" : ""}" ${d.buckets_allowed.includes(b) ? "" : "disabled title=\"Too many bars for this range\""}>${BUCKET_NAMES[b]}</button>`).join("")}</div>`;
+
+  view.innerHTML = `
+    <div class="hero">
+      <div class="hero-kicker">You listened to</div>
+      <div class="hero-number">${headline}</div>
+      <div class="hero-sub">of music ${esc(rangeWords())}. ${equiv}.</div>
+    </div>
+    <div class="tiles">${tiles.map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("")}</div>
+    <ul class="facts">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>
+    <div class="charts">
+      ${chartCard("c-time", "Time listened", `Per ${d.bucket}`, seg,
+        { head: BUCKET_NAMES[d.bucket], body: d.series.map((p) => [bucketLabel(p.t, d.bucket, false), p.ms]) })}
+      ${chartCard("c-hour", "When you listen", "By hour of day", "",
+        { head: "Hour", body: d.by_hour.map((v, h) => [hourLabel(h), v]) })}
+      ${chartCard("c-week", "Days of the week", "", "",
+        { head: "Day", body: d.by_weekday.map((v, i) => [WEEKDAYS[i], v]) })}
+    </div>`;
+
+  const n = d.series.length;
+  barChart($("#c-time"), d.series, {
+    labelEvery: Math.max(1, Math.ceil(n / 7)),
+    xLabel: (p) => bucketLabel(p.t, d.bucket, true),
+    tip: (p) => `<b>${esc(bucketLabel(p.t, d.bucket, false))}</b><br>${fmtTime(p.ms)}`,
+  });
+  barChart($("#c-hour"), d.by_hour.map((ms) => ({ ms })), {
+    labelEvery: 3, height: 170,
+    xLabel: (p, i) => hourLabel(i),
+    tip: (p, i) => `<b>${hourLabel(i)}–${hourLabel((i + 1) % 24)}</b><br>${fmtTime(p.ms)}`,
+  });
+  barChart($("#c-week"), d.by_weekday.map((ms) => ({ ms })), {
+    height: 170,
+    xLabel: (p, i) => WEEKDAYS[i].slice(0, 3),
+    tip: (p, i) => `<b>${WEEKDAYS[i]}s</b><br>${fmtTime(p.ms)}`,
+  });
+  $("#bucket").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-bucket]");
+    if (!b || b.disabled) return;
+    state.bucket = b.dataset.bucket; saveState(); render();
+  });
+}
+
+// --------------------------------------------------------------- settings
+async function renderSettings() {
+  const s = await api("/api/settings");
+  view.innerHTML = `<div class="settings">
+    <div class="field">
+      <label for="key">Last.fm API key</label>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" value="${esc(s.lastfm_api_key)}" placeholder="Paste your API key">
+      <div class="hint">Free for personal use. Create one at <a href="https://www.last.fm/api/account/create" target="_blank" rel="noopener">last.fm/api/account/create</a>.
+        Without it, only MusicBrainz is used for tags.</div>
+    </div>
+    <div class="grid3">
+      <div class="field"><label for="minlisten">Min listen (seconds)</label>
+        <input id="minlisten" type="number" min="0" value="${s.min_listen_seconds}">
+        <div class="hint">Shorter plays aren't recorded.</div></div>
+      <div class="field"><label for="maxtags">Tags per song</label>
+        <input id="maxtags" type="number" min="1" max="20" value="${s.max_tags_per_track}">
+        <div class="hint">Strongest tags kept.</div></div>
+      <div class="field"><label for="minscore">Min tag score</label>
+        <input id="minscore" type="number" min="0" step="0.05" value="${s.min_tag_score}">
+        <div class="hint">Higher keeps fewer, surer tags.</div></div>
+    </div>
+    <div class="field">
+      <label for="skip">Tags to ignore</label>
+      <textarea id="skip" spellcheck="false">${esc(s.skip_tags.join("\n"))}</textarea>
+      <div class="hint">One per line. Applies to songs looked up from now on.</div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="save">Save</button>
+      <button class="btn" id="refresh">Look up new songs now</button>
+      <span class="saved" id="saved"></span>
+    </div>
+  </div>`;
+
+  $("#save").onclick = async () => {
+    const body = {
+      lastfm_api_key: $("#key").value.trim(),
+      min_listen_seconds: Number($("#minlisten").value),
+      max_tags_per_track: Number($("#maxtags").value),
+      min_tag_score: Number($("#minscore").value),
+      skip_tags: $("#skip").value.split("\n").map((t) => t.trim()).filter(Boolean),
+    };
+    try {
+      await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      $("#saved").textContent = "Saved";
+    } catch { $("#saved").textContent = "Couldn't save"; }
+    setTimeout(() => { const el = $("#saved"); if (el) el.textContent = ""; }, 2500);
+  };
+  $("#refresh").onclick = async () => { await api("/api/refresh", { method: "POST" }); pollStatus(); };
+}
+
+// ---------------------------------------------------------------- routing
+let renderToken = 0;
+async function render() {
+  const token = ++renderToken;
+  $("#title").textContent = TITLES[state.view];
+  view.classList.toggle("narrow", NARROW.has(state.view));
+  $("#range").style.visibility = state.view === "settings" ? "hidden" : "visible";
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
+  document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("active", b.dataset.range === state.range));
+  $("#custom").hidden = state.range !== "custom";
+  $("#from").value = state.from; $("#to").value = state.to;
+
+  if (state.view !== "settings" && state.range === "custom" && !(state.from && state.to)) {
+    view.innerHTML = emptyState("Pick a custom range", "Choose a start and end month above.");
+    return;
+  }
+  try {
+    if (state.view === "home") await renderHome();
+    else if (state.view === "insights") await renderInsights();
+    else if (state.view === "settings") await renderSettings();
+    else await renderList(state.view);
+  } catch (e) {
+    if (token === renderToken) view.innerHTML = emptyState("Couldn't load stats", e.message);
+  }
+}
+
+function go(v) { state.view = v; saveState(); render(); $("main").scrollTop = 0; }
+
+$("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) go(b.dataset.view); });
+view.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(b.dataset.go); });
+document.querySelector(".seg").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-range]");
+  if (!b) return;
+  state.range = b.dataset.range;
+  if (state.range === "custom" && !state.from) {
+    const now = new Date(), ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    state.to = ym(now); state.from = ym(new Date(now.getFullYear(), now.getMonth() - 2, 1));
+  }
+  saveState(); render();
+});
+["#from", "#to"].forEach((sel) => $(sel).addEventListener("change", () => {
+  state.from = $("#from").value; state.to = $("#to").value; saveState(); render();
+}));
+
+// ------------------------------------------------------ lookup status pill
+let polling = false;
+async function pollStatus() {
+  if (polling) return;
+  polling = true;
+  const el = $("#status");
+  let wasRunning = false;
+  try {
+    for (;;) {
+      const s = await api("/api/status");
+      if (s.running) {
+        wasRunning = true;
+        el.hidden = false; el.className = "status";
+        el.innerHTML = `<span class="spinner"></span><span>Looking up tags ${s.done}/${s.total}</span>`;
+      } else {
+        if (s.error) {
+          el.hidden = false; el.className = "status error";
+          el.textContent = `Tag lookup paused: ${s.error}`;
+        } else el.hidden = true;
+        if (wasRunning && state.view !== "settings") render();
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  } catch { el.hidden = true; }
+  polling = false;
+}
+
+render();
+pollStatus();

@@ -1,0 +1,13 @@
+# Code only. Listening data lives in %USERPROFILE%\.spotistats and must never be committed.
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+config.json
+covers/
+data/
+__pycache__/
+*.pyc
+.venv/
+venv/

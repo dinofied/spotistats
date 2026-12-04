@@ -1,0 +1,265 @@
+"""Rankings by time listened, for any time range.
+
+Songs, artists and genres are all ranked by total ms_listened. A song's full
+time counts towards every one of its tags.
+"""
+import calendar
+from datetime import datetime, timedelta
+
+RANGES = {"30d", "3m", "6m", "12m", "all", "custom"}
+
+
+def _months_back(dt, n):
+    """dt moved n months earlier (negative n = later), clamping the day."""
+    y, m0 = divmod(dt.year * 12 + dt.month - 1 - n, 12)
+    m = m0 + 1
+    return dt.replace(year=y, month=m, day=min(dt.day, calendar.monthrange(y, m)[1]))
+
+
+def _month_start(text):
+    y, m = (int(p) for p in text.split("-")[:2])
+    return datetime(y, m, 1)
+
+
+def resolve_range(rng, start=None, end=None):
+    """Returns (start_ts, end_ts) in unix seconds, local time; end exclusive."""
+    now = datetime.now()
+    if rng == "30d":
+        return int(now.timestamp()) - 30 * 86400, int(now.timestamp()) + 1
+    if rng in ("3m", "6m", "12m"):
+        return int(_months_back(now, int(rng[:-1])).timestamp()), int(now.timestamp()) + 1
+    if rng == "custom" and start and end:
+        a, b = _month_start(start), _month_start(end)
+        if b < a:
+            a, b = b, a
+        b = _months_back(b, -1)  # first day of the month after `end`
+        return int(a.timestamp()), int(b.timestamp())
+    return 0, 2**40
+
+
+def summary(conn, a, b):
+    row = conn.execute(
+        """SELECT COALESCE(SUM(l.ms_listened),0) AS ms, COUNT(*) AS plays,
+                  COUNT(DISTINCT l.track_id) AS tracks, COUNT(DISTINCT t.artist_id) AS artists,
+                  MIN(l.started_at) AS first, MAX(l.started_at) AS last
+           FROM listens l JOIN tracks t ON t.id=l.track_id
+           WHERE l.started_at>=? AND l.started_at<?""",
+        (a, b),
+    ).fetchone()
+    pending = conn.execute(
+        """SELECT COUNT(*) FROM tracks WHERE processed=0""").fetchone()[0]
+    untagged = conn.execute(
+        """SELECT COALESCE(SUM(l.ms_listened),0) FROM listens l JOIN tracks t ON t.id=l.track_id
+           WHERE t.processed=1 AND t.tag_source='none' AND l.started_at>=? AND l.started_at<?""",
+        (a, b),
+    ).fetchone()[0]
+    out = dict(row)
+    out.update(pending_tracks=pending, untagged_ms=untagged)
+    return out
+
+
+def top_tracks(conn, a, b, limit=50, offset=0):
+    rows = conn.execute(
+        """SELECT t.id, t.title AS name, t.artist_credit AS sub, al.title AS album, al.cover,
+                  SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+           FROM listens l JOIN tracks t ON t.id=l.track_id
+           LEFT JOIN albums al ON al.id=t.album_id
+           WHERE l.started_at>=? AND l.started_at<?
+           GROUP BY t.id ORDER BY ms DESC, t.title LIMIT ? OFFSET ?""",
+        (a, b, limit, offset),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["covers"] = [d.pop("cover")] if r["cover"] else []
+        if d["album"]:
+            d["sub"] = f"{d['sub']} · {d['album']}"
+        out.append(d)
+    return out
+
+
+def top_artists(conn, a, b, limit=50, offset=0):
+    rows = conn.execute(
+        """WITH per_artist AS (
+               SELECT t.artist_id, SUM(l.ms_listened) AS ms, COUNT(*) AS plays,
+                      COUNT(DISTINCT t.id) AS songs
+               FROM listens l JOIN tracks t ON t.id=l.track_id
+               WHERE l.started_at>=? AND l.started_at<?
+               GROUP BY t.artist_id
+               ORDER BY ms DESC LIMIT ? OFFSET ?),
+           art AS (   -- cover of the artist's most-listened album in this range
+               SELECT t.artist_id, al.cover,
+                      ROW_NUMBER() OVER (PARTITION BY t.artist_id ORDER BY SUM(l.ms_listened) DESC) AS rn
+               FROM listens l JOIN tracks t ON t.id=l.track_id JOIN albums al ON al.id=t.album_id
+               WHERE l.started_at>=? AND l.started_at<? AND al.cover IS NOT NULL
+                 AND t.artist_id IN (SELECT artist_id FROM per_artist)
+               GROUP BY t.artist_id, al.id)
+           SELECT ar.id, ar.name, p.ms, p.plays, p.songs, art.cover
+           FROM per_artist p JOIN artists ar ON ar.id=p.artist_id
+           LEFT JOIN art ON art.artist_id=p.artist_id AND art.rn=1
+           ORDER BY p.ms DESC, ar.name""",
+        (a, b, limit, offset, a, b),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["covers"] = [d.pop("cover")] if r["cover"] else []
+        d["sub"] = f"{d['songs']} song{'s' if d['songs'] != 1 else ''}"
+        out.append(d)
+    return out
+
+
+def top_genres(conn, a, b, limit=50, offset=0):
+    rows = conn.execute(
+        """WITH per_tag AS (
+               SELECT tt.tag_id, SUM(l.ms_listened) AS ms, COUNT(*) AS plays,
+                      COUNT(DISTINCT l.track_id) AS songs
+               FROM listens l JOIN track_tags tt ON tt.track_id=l.track_id
+               WHERE l.started_at>=? AND l.started_at<?
+               GROUP BY tt.tag_id
+               ORDER BY ms DESC LIMIT ? OFFSET ?),
+           art AS (   -- the genre's 4 most-listened album covers in this range
+               SELECT tt.tag_id, al.cover,
+                      ROW_NUMBER() OVER (PARTITION BY tt.tag_id ORDER BY SUM(l.ms_listened) DESC) AS rn
+               FROM listens l JOIN track_tags tt ON tt.track_id=l.track_id
+               JOIN tracks t ON t.id=l.track_id JOIN albums al ON al.id=t.album_id
+               WHERE l.started_at>=? AND l.started_at<? AND al.cover IS NOT NULL
+                 AND tt.tag_id IN (SELECT tag_id FROM per_tag)
+               GROUP BY tt.tag_id, al.id)
+           SELECT g.id, g.name, p.ms, p.plays, p.songs,
+                  (SELECT GROUP_CONCAT(cover, '|') FROM (
+                       SELECT cover FROM art WHERE art.tag_id=p.tag_id AND rn<=4 ORDER BY rn)) AS covers
+           FROM per_tag p JOIN tags g ON g.id=p.tag_id
+           ORDER BY p.ms DESC, g.name""",
+        (a, b, limit, offset, a, b),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["covers"] = d["covers"].split("|") if d["covers"] else []
+        d["sub"] = f"{d['songs']} song{'s' if d['songs'] != 1 else ''}"
+        out.append(d)
+    return out
+
+
+TOP = {"songs": top_tracks, "artists": top_artists, "genres": top_genres}
+
+
+# ------------------------------------------------------------- insights
+
+BUCKETS = ("hour", "day", "week", "month")
+MAX_SPAN_DAYS = {"hour": 31, "day": 731, "week": 100000, "month": 100000}
+
+
+def _bucket_start(dt, bucket):
+    if bucket == "hour":
+        return dt.replace(minute=0, second=0, microsecond=0)
+    day = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    if bucket == "day":
+        return day
+    if bucket == "week":
+        return day - timedelta(days=day.weekday())  # weeks start on Monday
+    return day.replace(day=1)
+
+
+def _next_bucket(dt, bucket):
+    if bucket == "hour":
+        return dt + timedelta(hours=1)
+    if bucket == "day":
+        return dt + timedelta(days=1)
+    if bucket == "week":
+        return dt + timedelta(days=7)
+    return _months_back(dt, -1)
+
+
+def _auto_bucket(span_days):
+    if span_days <= 2:
+        return "hour"
+    if span_days <= 92:
+        return "day"
+    if span_days <= 400:
+        return "week"
+    return "month"
+
+
+def insights(conn, a, b, bucket="auto"):
+    """Totals, habits and a time series for one range. Local time throughout."""
+    rows = conn.execute(
+        "SELECT started_at, ms_listened, track_id FROM listens WHERE started_at>=? AND started_at<? ORDER BY started_at",
+        (a, b),
+    ).fetchall()
+    now = datetime.now()
+    end = now if b > now.timestamp() else datetime.fromtimestamp(b)
+    if a == 0:  # "all time" starts at the first listen ever
+        first = conn.execute("SELECT MIN(started_at) FROM listens").fetchone()[0]
+        start = datetime.fromtimestamp(first) if first else end
+    else:
+        start = datetime.fromtimestamp(a)
+    span_days = max((end - start).total_seconds() / 86400, 1 / 24)
+
+    allowed = [k for k in BUCKETS if span_days <= MAX_SPAN_DAYS[k]]
+    if bucket not in allowed:
+        bucket = _auto_bucket(span_days)
+
+    total = sum(r["ms_listened"] for r in rows)
+    by_hour = [0] * 24
+    by_weekday = [0] * 7
+    by_day = {}
+    series = {}
+    for r in rows:
+        dt = datetime.fromtimestamp(r["started_at"])
+        ms = r["ms_listened"]
+        by_hour[dt.hour] += ms
+        by_weekday[dt.weekday()] += ms
+        by_day[dt.date()] = by_day.get(dt.date(), 0) + ms
+        key = _bucket_start(dt, bucket)
+        series[key] = series.get(key, 0) + ms
+
+    # Continuous series, empty buckets included.
+    points = []
+    cur = _bucket_start(start, bucket)
+    while cur <= end and len(points) < 2000:
+        points.append({"t": int(cur.timestamp()), "ms": series.get(cur, 0)})
+        cur = _next_bucket(cur, bucket)
+
+    # Streaks of consecutive days with any listening.
+    longest = run = 0
+    prev = None
+    for day in sorted(by_day):
+        run = run + 1 if prev and (day - prev).days == 1 else 1
+        longest = max(longest, run)
+        prev = day
+    current = 0
+    if by_day:
+        day = now.date() if now.date() in by_day else now.date() - timedelta(days=1)
+        while day in by_day:
+            current += 1
+            day -= timedelta(days=1)
+
+    busiest = max(by_day.items(), key=lambda kv: kv[1]) if by_day else None
+    first_listen = dict(conn.execute("SELECT track_id, MIN(started_at) FROM listens GROUP BY track_id").fetchall())
+    in_range = {r["track_id"] for r in rows}
+    new_songs = sum(1 for t in in_range if a <= first_listen.get(t, 0) < b)
+    genre = top_genres(conn, a, b, 1)
+
+    return {
+        "total_ms": total,
+        "plays": len(rows),
+        "songs": len(in_range),
+        "new_songs": new_songs,
+        "span_days": round(span_days, 2),
+        "avg_ms_per_day": int(total / span_days) if rows else 0,
+        "active_days": len(by_day),
+        "range_days": max(1, round(span_days)),
+        "longest_streak": longest,
+        "current_streak": current,
+        "busiest_day": {"date": busiest[0].isoformat(), "ms": busiest[1]} if busiest else None,
+        "peak_hour": max(range(24), key=lambda h: by_hour[h]) if rows else None,
+        "peak_weekday": max(range(7), key=lambda d: by_weekday[d]) if rows else None,
+        "top_genre": {"name": genre[0]["name"], "share": genre[0]["ms"] / total} if genre and total else None,
+        "by_hour": by_hour,
+        "by_weekday": by_weekday,
+        "bucket": bucket,
+        "buckets_allowed": allowed,
+        "series": points,
+    }

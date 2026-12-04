@@ -1,0 +1,226 @@
+"""Shared storage layer: paths, config, schema and name normalization.
+
+Used by the collector (writes listens), the enricher (writes tags) and the
+server (reads stats). SQLite runs in WAL mode so the collector can keep
+writing while the app reads.
+"""
+import json
+import os
+import re
+import sqlite3
+import unicodedata
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("SPOTISTATS_HOME", Path.home() / ".spotistats"))
+DB_PATH = DATA_DIR / "spotistats.db"
+COVERS_DIR = DATA_DIR / "covers"
+CONFIG_PATH = DATA_DIR / "config.json"
+
+DEFAULT_CONFIG = {
+    "lastfm_api_key": "",
+    "port": 5847,
+    "poll_seconds": 1.0,
+    "flush_seconds": 30,
+    "min_listen_seconds": 30,
+    "max_tags_per_track": 5,
+    "min_tag_score": 0.25,
+    "skip_tags": [
+        "seen live", "favorites", "favourites", "favorite", "favourite",
+        "my favorite", "love", "loved", "loved tracks", "awesome", "beautiful",
+        "amazing", "good", "cool", "best", "great", "spotify", "albums i own",
+        "under 2000 listeners", "all", "music", "songs", "male vocalists",
+        "female vocalists", "male vocalist", "female vocalist", "vocal",
+        "american", "british", "usa", "uk", "english", "check out", "favorite songs",
+    ],
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS artists (
+    id           INTEGER PRIMARY KEY,
+    name         TEXT    NOT NULL,
+    name_key     TEXT    NOT NULL UNIQUE,
+    tags_checked INTEGER NOT NULL DEFAULT 0      -- artist-level tags fetched (fallback cache)
+);
+CREATE TABLE IF NOT EXISTS albums (
+    id           INTEGER PRIMARY KEY,
+    artist_id    INTEGER NOT NULL REFERENCES artists(id),
+    title        TEXT    NOT NULL,
+    title_key    TEXT    NOT NULL,
+    cover        TEXT,                           -- file name inside covers/
+    tags_checked INTEGER NOT NULL DEFAULT 0,     -- album-level tags fetched (fallback cache)
+    UNIQUE (artist_id, title_key)
+);
+CREATE TABLE IF NOT EXISTS tracks (
+    id            INTEGER PRIMARY KEY,
+    artist_id     INTEGER NOT NULL REFERENCES artists(id),   -- primary artist, used for rankings
+    album_id      INTEGER REFERENCES albums(id),
+    title         TEXT    NOT NULL,
+    title_key     TEXT    NOT NULL,
+    artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
+    processed     INTEGER NOT NULL DEFAULT 0,    -- 1 once tags were looked up
+    tag_source    TEXT,                          -- track | album | artist | none
+    UNIQUE (artist_id, title_key)
+);
+CREATE TABLE IF NOT EXISTS tags (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS track_tags (
+    track_id INTEGER NOT NULL REFERENCES tracks(id),
+    tag_id   INTEGER NOT NULL REFERENCES tags(id),
+    weight   REAL    NOT NULL,
+    PRIMARY KEY (track_id, tag_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS album_tags (
+    album_id INTEGER NOT NULL REFERENCES albums(id),
+    tag_id   INTEGER NOT NULL REFERENCES tags(id),
+    weight   REAL    NOT NULL,
+    PRIMARY KEY (album_id, tag_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS artist_tags (
+    artist_id INTEGER NOT NULL REFERENCES artists(id),
+    tag_id    INTEGER NOT NULL REFERENCES tags(id),
+    weight    REAL    NOT NULL,
+    PRIMARY KEY (artist_id, tag_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS listens (
+    id          INTEGER PRIMARY KEY,
+    track_id    INTEGER NOT NULL REFERENCES tracks(id),
+    started_at  INTEGER NOT NULL,                -- unix seconds
+    ms_listened INTEGER NOT NULL DEFAULT 0,      -- time actually playing, pauses excluded
+    source      TEXT    NOT NULL DEFAULT 'collector'
+);
+CREATE INDEX IF NOT EXISTS listens_started ON listens (started_at);
+CREATE INDEX IF NOT EXISTS listens_track   ON listens (track_id);
+CREATE INDEX IF NOT EXISTS tracks_pending  ON tracks (processed);
+"""
+
+
+def ensure_dirs():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    COVERS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def connect():
+    ensure_dirs()
+    conn = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=10000")
+    return conn
+
+
+def init_schema(conn):
+    conn.executescript(SCHEMA)
+    conn.commit()
+
+
+# ---------------------------------------------------------------- config
+
+def load_config():
+    ensure_dirs()
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_PATH.exists():
+        try:
+            cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    return cfg
+
+
+def save_config(cfg):
+    ensure_dirs()
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    tmp.replace(CONFIG_PATH)
+
+
+# ---------------------------------------------------------- normalization
+
+_VERSION_NOISE = re.compile(
+    r"\s*[\(\[][^\)\]]*(remaster|remastered|feat\.|ft\.|featuring|mono|stereo)[^\)\]]*[\)\]]"
+    r"|\s+-\s+.*\b(remaster|remastered|mono version|stereo version)\b.*$",
+    re.IGNORECASE,
+)
+
+
+def norm(text):
+    """Key used to decide whether two names are the same thing."""
+    text = unicodedata.normalize("NFKC", text or "").casefold()
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def title_key(title):
+    """Same song despite '(Remastered 2011)' / '(feat. X)' suffixes."""
+    return norm(_VERSION_NOISE.sub("", title or "")) or norm(title)
+
+
+def primary_artist(artist, album_artist):
+    """Spotify reports multiple artists as 'A, B'. Rankings credit the main one.
+
+    If the album artist is a prefix (handles names with commas, e.g.
+    'Tyler, The Creator'), use it; otherwise take the first comma-separated name.
+    """
+    artist = (artist or "").strip()
+    album_artist = (album_artist or "").strip()
+    if album_artist and norm(artist).startswith(norm(album_artist)):
+        return album_artist
+    return artist.split(", ")[0].strip() or artist
+
+
+def norm_tag(name):
+    tag = norm(name).replace("_", " ")
+    tag = re.sub(r"\s*-\s*", " ", tag)      # hip-hop == hip hop
+    return re.sub(r"\s+", " ", tag).strip()
+
+
+# ------------------------------------------------------------ get-or-create
+
+def get_or_create_artist(conn, name):
+    key = norm(name)
+    row = conn.execute("SELECT id FROM artists WHERE name_key=?", (key,)).fetchone()
+    if row:
+        return row[0]
+    return conn.execute("INSERT INTO artists (name, name_key) VALUES (?, ?)", (name, key)).lastrowid
+
+
+def get_or_create_album(conn, artist_id, title):
+    if not title:
+        return None
+    key = norm(title)
+    row = conn.execute(
+        "SELECT id FROM albums WHERE artist_id=? AND title_key=?", (artist_id, key)
+    ).fetchone()
+    if row:
+        return row[0]
+    return conn.execute(
+        "INSERT INTO albums (artist_id, title, title_key) VALUES (?, ?, ?)", (artist_id, title, key)
+    ).lastrowid
+
+
+def get_or_create_track(conn, artist, title, album, album_artist):
+    """Returns (track_id, album_id). One row per song, however many listens."""
+    main = primary_artist(artist, album_artist)
+    artist_id = get_or_create_artist(conn, main)
+    album_artist_id = get_or_create_artist(conn, album_artist) if album_artist else artist_id
+    album_id = get_or_create_album(conn, album_artist_id, album)
+    key = title_key(title)
+    row = conn.execute(
+        "SELECT id, album_id FROM tracks WHERE artist_id=? AND title_key=?", (artist_id, key)
+    ).fetchone()
+    if row:
+        return row[0], row[1] or album_id
+    track_id = conn.execute(
+        "INSERT INTO tracks (artist_id, album_id, title, title_key, artist_credit) VALUES (?, ?, ?, ?, ?)",
+        (artist_id, album_id, title, key, artist or main),
+    ).lastrowid
+    return track_id, album_id
+
+
+def get_or_create_tag(conn, name):
+    row = conn.execute("SELECT id FROM tags WHERE name=?", (name,)).fetchone()
+    if row:
+        return row[0]
+    return conn.execute("INSERT INTO tags (name) VALUES (?)", (name,)).lastrowid
