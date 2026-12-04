@@ -8,6 +8,7 @@ import mimetypes
 import re
 import tempfile
 import threading
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -108,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/settings":
                 cfg = db.load_config()
-                return self.send_json({k: cfg[k] for k in SETTINGS_KEYS})
+                return self.send_json({**{k: cfg[k] for k in SETTINGS_KEYS}, "untagged": enrich.untagged_count(conn())})
             m = re.fullmatch(r"/covers/([\w.-]+)", path)
             if m:
                 return self.send_file(db.COVERS_DIR / m.group(1), cache=True)
@@ -133,6 +134,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/refresh":
             enrich.start_background()
             return self.send_json({"ok": True})
+        if path == "/api/retry-untagged":
+            with closing(db.connect()) as c:
+                n = enrich.requeue_untagged(c)
+            enrich.start_background()
+            return self.send_json({"ok": True, "queued": n})
         if path in ("/api/export", "/api/import"):  # path chosen in the app's native file dialog
             target = str(self.read_json().get("path") or "")
             if not target:
@@ -169,6 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 incoming = self.read_json()
                 cfg = db.load_config()
+                old_key = str(cfg["lastfm_api_key"]).strip()
                 for k in SETTINGS_KEYS & incoming.keys():
                     cfg[k] = incoming[k]
                 cfg["lastfm_api_key"] = str(cfg["lastfm_api_key"]).strip()
@@ -177,7 +184,14 @@ class Handler(BaseHTTPRequestHandler):
                 cfg["min_tag_score"] = max(0.0, float(cfg["min_tag_score"]))
                 cfg["skip_tags"] = [str(t).strip() for t in cfg["skip_tags"] if str(t).strip()]
                 db.save_config(cfg)
-                return self.send_json({k: cfg[k] for k in SETTINGS_KEYS})
+                queued = 0
+                if cfg["lastfm_api_key"] and cfg["lastfm_api_key"] != old_key:
+                    # New Last.fm key: songs that found nothing before get another try.
+                    with closing(db.connect()) as c:
+                        queued = enrich.requeue_untagged(c)
+                    if queued:
+                        enrich.start_background()
+                return self.send_json({**{k: cfg[k] for k in SETTINGS_KEYS}, "queued": queued})
             except (ValueError, TypeError):
                 return self.send_json({"error": "invalid settings"}, 400)
         self.send_error(404)

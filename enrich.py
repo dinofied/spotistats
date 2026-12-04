@@ -401,6 +401,23 @@ def run_enrichment():
         _run_lock.release()
 
 
+def untagged_count(conn):
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=1 AND tag_source='none'").fetchone()[0]
+
+
+def requeue_untagged(conn):
+    """Queue songs that found no genres for another lookup (e.g. after adding a
+    Last.fm key). Albums and artists that found nothing are re-checked too, since
+    they are the fallbacks. Songs that have genres are left alone. Returns the count."""
+    n = conn.execute("UPDATE tracks SET processed=0 WHERE processed=1 AND tag_source='none'").rowcount
+    conn.execute("UPDATE albums SET tags_checked=0 WHERE tags_checked=1 "
+                 "AND id NOT IN (SELECT album_id FROM album_tags)")
+    conn.execute("UPDATE artists SET tags_checked=0 WHERE tags_checked=1 "
+                 "AND id NOT IN (SELECT artist_id FROM artist_tags)")
+    conn.commit()
+    return n
+
+
 def start_background():
     # Marked before the thread starts, so the app never shows stats from before the lookup.
     STATUS["starting"] = True

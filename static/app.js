@@ -356,6 +356,7 @@ async function renderSettings(token) {
     <div class="actions">
       <button class="btn primary" id="save">Save</button>
       <button class="btn" id="refresh">Look up new songs now</button>
+      ${s.untagged ? `<button class="btn" id="retry">Retry ${plural(s.untagged, "song")} without genres</button>` : ""}
       <span class="saved" id="saved"></span>
     </div>
     </div>
@@ -382,12 +383,21 @@ async function renderSettings(token) {
       skip_tags: $("#skip").value.split("\n").map((t) => t.trim()).filter(Boolean),
     };
     try {
-      await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      $("#saved").textContent = "Saved";
+      const r = await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      $("#saved").textContent = r.queued ? `Saved. Retrying ${plural(r.queued, "song")} without genres` : "Saved";
+      if (r.queued) { $("#retry")?.remove(); pollStatus(); }
     } catch { $("#saved").textContent = "Couldn't save"; }
     setTimeout(() => { const el = $("#saved"); if (el) el.textContent = ""; }, 2500);
   };
   $("#refresh").onclick = async () => { await api("/api/refresh", { method: "POST" }); pollStatus(); };
+  const retry = $("#retry");
+  if (retry) retry.onclick = async () => {
+    retry.disabled = true;
+    const r = await api("/api/retry-untagged", { method: "POST" });
+    $("#saved").textContent = `Retrying ${plural(r.queued, "song")}`;
+    retry.remove();
+    pollStatus();
+  };
 
   // Native file dialogs inside the app window; plain download/upload in a browser.
   const native = window.pywebview?.api;
