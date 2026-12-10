@@ -179,7 +179,9 @@ def import_archive(source, conn=None):
             alid = db.get_or_create_album(conn, artist_ids[al["artist"]], al["title"])
             album_ids.append(alid)
             row = conn.execute("SELECT cover, tags_checked FROM albums WHERE id=?", (alid,)).fetchone()
-            if al.get("cover") and not row["cover"]:
+            # only real image types: an export from someone else can't plant other files
+            if (al.get("cover") and not row["cover"]
+                    and Path(al["cover"]).suffix.lower() in db.COVER_TYPES):
                 try:
                     blob = z.read(al["cover"])
                 except KeyError:

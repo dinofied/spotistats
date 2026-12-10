@@ -14,6 +14,7 @@ from pathlib import Path
 DATA_DIR = Path(os.environ.get("SPOTISTATS_HOME", Path.home() / ".spotistats"))
 DB_PATH = DATA_DIR / "spotistats.db"
 COVERS_DIR = DATA_DIR / "covers"
+COVER_TYPES = (".jpg", ".jpeg", ".png")  # the only files covers/ may hold or serve
 CONFIG_PATH = DATA_DIR / "config.json"
 
 DEFAULT_CONFIG = {

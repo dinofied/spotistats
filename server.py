@@ -69,6 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "max-age=86400" if cache else "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")  # never run a file as anything but its type
         self.end_headers()
         self.wfile.write(data)
 
@@ -166,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = db.load_config()
                 return self.send_json({**{k: cfg[k] for k in SETTINGS_KEYS}, "untagged": enrich.untagged_count(conn())})
             m = re.fullmatch(r"/covers/([\w.-]+)", path)
-            if m:
+            if m and Path(m.group(1)).suffix.lower() in db.COVER_TYPES:
                 return self.send_file(db.COVERS_DIR / m.group(1), cache=True)
             if path == "/":
                 return self.send_page()
