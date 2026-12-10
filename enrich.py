@@ -172,7 +172,17 @@ def get_json(url, limiter, slow_codes=(429, 503)):
             if e.code in slow_codes:  # "slow down" (MusicBrainz uses 503, Apple 403/429)
                 # MusicBrainz marks refusals because the whole site is over capacity
                 # (not because of us) with this header; those get short waits.
-                busy = (getattr(e, "headers", None) or {}).get("X-RateLimit-Zone", "").lower() == "global"
+                headers = getattr(e, "headers", None) or {}
+                busy = headers.get("X-RateLimit-Zone", "").lower() == "global"
+                try:
+                    body = e.read(300).decode("utf-8", "replace")
+                except Exception:
+                    body = ""
+                # exactly what the service said, to tell its limits apart
+                log.info("%s refused: HTTP %s, zone=%s, retry-after=%s, limit=%s, remaining=%s, said: %s",
+                         host, e.code, headers.get("X-RateLimit-Zone"), headers.get("Retry-After"),
+                         headers.get("X-RateLimit-Limit"), headers.get("X-RateLimit-Remaining"),
+                         " ".join(body.split())[:200])
                 raise RateLimited(host, limiter.refused(_retry_after(e), busy), busy) from e
             if e.code in (500, 502, 504) and attempt < 2:
                 time.sleep(5 * (attempt + 1))
