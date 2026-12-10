@@ -170,14 +170,17 @@ def get_json(url, limiter, slow_codes=(429, 503)):
                 limiter.succeeded()
                 return None
             if e.code in slow_codes:  # "slow down" (MusicBrainz uses 503, Apple 403/429)
-                # MusicBrainz marks refusals because the whole site is over capacity
-                # (not because of us) with this header; those get short waits.
+                # Refusals because the whole site is over capacity (not because of us)
+                # get short waits. MusicBrainz says so in its reply ("The MusicBrainz web
+                # server is currently busy"), in its global and search zones alike; a
+                # refusal aimed at us says "exceeding the allowable rate limit" instead.
                 headers = getattr(e, "headers", None) or {}
-                busy = headers.get("X-RateLimit-Zone", "").lower() == "global"
                 try:
                     body = e.read(300).decode("utf-8", "replace")
                 except Exception:
                     body = ""
+                busy = (headers.get("X-RateLimit-Zone", "").lower() == "global"
+                        or (e.code == 503 and "currently busy" in body.lower()))
                 # exactly what the service said, to tell its limits apart
                 log.info("%s refused: HTTP %s, zone=%s, retry-after=%s, limit=%s, remaining=%s, said: %s",
                          host, e.code, headers.get("X-RateLimit-Zone"), headers.get("Retry-After"),

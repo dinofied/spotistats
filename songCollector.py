@@ -19,12 +19,19 @@ Design for lightness:
     4... minutes when it is just busy for everyone);
   * the genre queue is kept on disk, so after a shutdown it resumes where it was;
   * recording can be switched off in Settings: then only the genre lookups run
-    (for imported songs) and Spotify isn't read at all.
+    (for imported songs) and Spotify isn't read at all;
+  * every call into Windows' media controls has a time limit, and a watchdog
+    restarts the collector if its loop still gets stuck, so it never silently
+    stops recording.
 """
 import asyncio
 import ctypes
+import faulthandler
 import logging
 import logging.handlers
+import os
+import subprocess
+import sys
 import threading
 import time
 from contextlib import closing
@@ -37,6 +44,8 @@ PLAYING = 4  # GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
 LOOKUP_CHECK_SECONDS = 120  # how often the lookup thread checks for queued songs
 LOOKUP_DELAY_SECONDS = 20   # after a new listen: wait a bit, so a run of skips is batched
 IDLE_SECONDS = 5            # while recording is off: how often to check whether it's back on
+WINRT_TIMEOUT = 10          # longest wait for an answer from Windows' media controls
+STUCK_SECONDS = 90          # main loop silent this long: the watchdog restarts the collector
 
 log = logging.getLogger("songCollector")
 
@@ -263,6 +272,12 @@ class LookupWorker(threading.Thread):
 
 # ------------------------------------------------------------------ WinRT
 
+async def _ask(call):
+    """Await a WinRT call, but never forever: a stuck media session (seen during
+    track changes) would otherwise freeze the collector."""
+    return await asyncio.wait_for(call, WINRT_TIMEOUT)
+
+
 async def read_snapshot(mgr):
     """Returns (Snapshot, session) for Spotify, or (None, None)."""
     session = next(
@@ -271,7 +286,7 @@ async def read_snapshot(mgr):
     )
     if session is None:
         return None, None
-    props = await session.try_get_media_properties_async()
+    props = await _ask(session.try_get_media_properties_async())
     info = session.get_playback_info()
     playing = int(info.playback_status) == PLAYING
     tl = session.get_timeline_properties()
@@ -301,16 +316,16 @@ async def save_cover(session, tracker):
     album_id = tracker.album_needing_cover()
     if album_id is None:
         return
-    props = await session.try_get_media_properties_async()
+    props = await _ask(session.try_get_media_properties_async())
     # Make sure the art still belongs to the song we are tracking.
     if not props.thumbnail or db.title_key(props.title) != db.title_key(tracker.current.title):
         return
-    stream = await props.thumbnail.open_read_async()
+    stream = await _ask(props.thumbnail.open_read_async())
     size = stream.size
     if not size:
         return
     buf = Buffer(size)
-    await stream.read_async(buf, size, InputStreamOptions.READ_AHEAD)
+    await _ask(stream.read_async(buf, size, InputStreamOptions.READ_AHEAD))
     data = bytes(buf)
     ext = "png" if data[:4] == b"\x89PNG" else "jpg"
     name = f"album-{album_id}.{ext}"
@@ -334,13 +349,14 @@ async def run():
     worker = LookupWorker()
     worker.start()
     tracker = Tracker(conn, cfg, on_new_listen=worker.nudge)
-    mgr = await Manager.request_async()
+    mgr = await _ask(Manager.request_async())
     log.info("songCollector started")
     seen_cfg, recording = _config_stamp(), cfg.get("record", True)
     if not recording:
         log.info("recording is off in Settings")
     try:
         while True:
+            _beat()
             stamp = _config_stamp()
             if stamp != seen_cfg:  # Settings changed: apply without a restart
                 seen_cfg, cfg = stamp, db.load_config()
@@ -358,6 +374,12 @@ async def run():
                 tracker.tick(snap)
                 if session is not None and tracker.listen_id is not None and tracker.cover_pending:
                     await save_cover(session, tracker)
+            except asyncio.TimeoutError:  # Windows' media controls stopped answering: reconnect
+                log.warning("Spotify's media info didn't answer within %d s; reconnecting", WINRT_TIMEOUT)
+                try:
+                    mgr = await _ask(Manager.request_async())
+                except Exception:
+                    log.exception("reconnecting failed; trying again next poll")
             except Exception:  # keep running through odd WinRT hiccups
                 log.exception("poll failed")
             await asyncio.sleep(cfg["poll_seconds"])
@@ -374,10 +396,60 @@ def _config_stamp():
         return None
 
 
+MUTEX_NAME = "Local\\SpotiStatsSongCollector"  # app.py checks it to see if we run
+
+
 def single_instance():
-    """Only one songCollector may run, or listens would be counted twice."""
-    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\SpotiStatsSongCollector")
-    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    """Only one songCollector may run, or listens would be counted twice.
+    Our handle stays open for the life of the process; that is the lock."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    h = k32.CreateMutexW(None, False, MUTEX_NAME)
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS: let go, or it would never vanish
+        k32.CloseHandle(ctypes.c_void_p(h))
+        return False
+    return bool(h)
+
+
+# ------------------------------------------------------------------ watchdog
+
+_last_beat = time.monotonic()
+
+
+def _beat():
+    global _last_beat
+    _last_beat = time.monotonic()
+
+
+def restart_command():
+    """How to start a fresh collector: the built .exe, or this script."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--restart"]
+    return [sys.executable, os.path.abspath(__file__), "--restart"]
+
+
+def watchdog(log_handler):
+    """If the main loop stops moving (a call that never returns), note where it
+    was stuck, start a fresh collector and end this one. The open listen was
+    saved at most flush_seconds ago; SQLite keeps the file consistent."""
+    while True:
+        time.sleep(15)
+        stuck = time.monotonic() - _last_beat
+        if stuck < STUCK_SECONDS:
+            continue
+        log.error("main loop stuck for %d s; restarting the collector. Where it was:", stuck)
+        try:
+            faulthandler.dump_traceback(file=log_handler.stream, all_threads=True)  # current file, after rotations
+            log_handler.stream.flush()
+        except Exception:
+            pass
+        try:
+            subprocess.Popen(restart_command(), close_fds=True,
+                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        except Exception:
+            log.exception("could not start a new collector")
+        logging.shutdown()
+        os._exit(3)
 
 
 def main():
@@ -390,9 +462,18 @@ def main():
         handlers=[handler, logging.StreamHandler()],
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    if not single_instance():
+    # A restart (from the watchdog) waits for the stuck collector to finish exiting.
+    tries = 40 if "--restart" in sys.argv else 1
+    for i in range(tries):
+        if single_instance():
+            break
+        time.sleep(0.5)
+    else:
         log.info("another songCollector is already running; exiting")
         return
+    if "--restart" in sys.argv:
+        log.info("restarted by the watchdog")
+    threading.Thread(target=watchdog, args=(handler,), name="watchdog", daemon=True).start()
     try:
         asyncio.run(run())
     except KeyboardInterrupt:

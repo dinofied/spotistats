@@ -33,6 +33,10 @@ show up after 30 seconds of playing. Pausing a song and picking it up later (eve
 a restart) keeps it one listen, as long as both parts together are no longer than the
 song plus 10 seconds; past that it counts as a second play.
 
+songCollector looks after itself: if Windows' media info ever stops answering, it
+reconnects, and if it still gets stuck it restarts itself within about two minutes.
+Opening SpotiStats also starts it if it isn't running.
+
 Don't want anything recorded? Switch off **Settings → Recording**. songCollector then
 stops reading Spotify (within a few seconds, no restart); your stats, imports and genre
 lookups keep working.

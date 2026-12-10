@@ -7,6 +7,7 @@ genres (no network, well under a second), then show the stats.
 import ctypes
 import logging
 import logging.handlers
+import subprocess
 import sys
 import time
 import webbrowser
@@ -20,6 +21,25 @@ ICON = Path(__file__).parent / "static" / "icon.ico"
 
 
 BUSY = {"ok": False, "error": "another export/import is running"}
+COLLECTOR_MUTEX = "Local\\SpotiStatsSongCollector"  # songCollector holds it while it runs
+
+
+def ensure_collector():
+    """Start songCollector if it isn't running (say it was closed or crashed),
+    so opening the app always brings recording back. Installed builds only."""
+    if not getattr(sys, "frozen", False):
+        return
+    exe = Path(sys.executable).parent.parent / "songCollector" / "songCollector.exe"
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenMutexW.restype = ctypes.c_void_p
+    h = k32.OpenMutexW(0x00100000, False, COLLECTOR_MUTEX)  # SYNCHRONIZE
+    if h:
+        k32.CloseHandle(ctypes.c_void_p(h))
+        return
+    if exe.is_file():
+        logging.getLogger("app").info("songCollector wasn't running; starting it")
+        subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True,
+                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
 
 
 class DialogApi:
@@ -66,6 +86,11 @@ def main():
     conn = db.connect()
     db.init_schema(conn)
     conn.close()
+
+    try:
+        ensure_collector()
+    except Exception:  # never keep the app from opening
+        logging.getLogger("app").exception("couldn't check on songCollector")
 
     cfg = db.load_config()
     srv = server.start(cfg["port"])
