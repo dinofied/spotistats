@@ -19,11 +19,17 @@ import server
 ICON = Path(__file__).parent / "static" / "icon.ico"
 
 
-class DialogApi:
-    """Native file dialogs for the page (window.pywebview.api.*). Only picks
-    paths; the export/import itself runs through the server."""
+BUSY = {"ok": False, "error": "another export/import is running"}
 
-    def choose_export_path(self):
+
+class DialogApi:
+    """Export/import for the app window (window.pywebview.api.*). The file is
+    always picked in a native dialog here and never comes from a web request,
+    so no website can make the app read or write a file of its choosing.
+    Returns {"ok": True} once the job started, or None if the dialog was
+    cancelled; progress is polled from /api/status."""
+
+    def export_data(self):
         import webview
         import portable
 
@@ -31,17 +37,22 @@ class DialogApi:
             webview.FileDialog.SAVE, directory=str(Path.home() / "Documents"),
             save_filename=portable.default_filename(), file_types=("SpotiStats export (*.zip)",))
         path = (res[0] if isinstance(res, (list, tuple)) else res) if res else None
-        if path and not str(path).lower().endswith(".zip"):
+        if not path:
+            return None
+        if not str(path).lower().endswith(".zip"):
             path = f"{path}.zip"
-        return path
+        return {"ok": True} if portable.start_job("export", portable.export_archive, path) else BUSY
 
-    def choose_import_path(self):
+    def import_data(self):
         import webview
+        import portable
 
         res = webview.windows[0].create_file_dialog(
             webview.FileDialog.OPEN, directory=str(Path.home() / "Documents"),
             file_types=("SpotiStats export or Spotify history (*.zip;*.json)", "All files (*.*)"))
-        return res[0] if res else None
+        if not res:
+            return None
+        return {"ok": True} if portable.start_job("import", portable.import_file, res[0]) else BUSY
 
 
 def main():

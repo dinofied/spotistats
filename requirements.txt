@@ -1,6 +1,28 @@
-winrt-runtime
-winrt-Windows.Foundation
-winrt-Windows.Media.Control
-winrt-Windows.Storage.Streams
-pywebview
-pyinstaller
+# Exact versions, so an install never picks up a new release unreviewed.
+# To update: bump a version here, reinstall, and test before pushing.
+
+# Reads what Spotify is playing (Windows media controls)
+winrt-runtime==4.2.1
+winrt-Windows.Foundation==4!10.0.28000.2957
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957
+winrt-Windows.Media.Control==4!10.0.28000.2957
+winrt-Windows.Storage.Streams==4!10.0.28000.2957
+
+# App window, and what it needs
+pywebview==6.2.1
+bottle==0.13.5
+cffi==2.1.1
+clr_loader==0.3.1
+proxy_tools==0.1.0
+pycparser==3.12
+pythonnet==3.2.1
+typing_extensions==4.16.0
+
+# Building the .exe (build.ps1), and what it needs
+pyinstaller==6.22.3
+altgraph==0.17.5
+packaging==26.4
+pefile==2024.8.26
+pyinstaller-hooks-contrib==2026.10
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

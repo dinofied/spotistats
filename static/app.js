@@ -32,8 +32,11 @@ function rangeQuery() {
 }
 
 // ---------------------------------------------------------------- helpers
-async function api(path, opts) {
-  const res = await fetch(path, opts);
+// The server only answers requests carrying this launch's secret (see server.py).
+const TOKEN = document.querySelector('meta[name="spotistats-token"]').content;
+const post = (path, body, headers = {}) => fetch(path, { method: "POST", body, headers: { ...headers, "X-SpotiStats-Token": TOKEN } });
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { ...opts.headers, "X-SpotiStats-Token": TOKEN } });
   if (!res.ok) throw new Error(`${res.status} ${path}`);
   return res.json();
 }
@@ -549,27 +552,30 @@ async function renderSettings(token) {
 
   // Native file dialogs inside the app window; plain download/upload in a browser.
   const native = window.pywebview?.api;
-  const startJob = async (path, body, headers) => {
+  // `start` resolves to {ok} or {error}, or null if the user cancelled the dialog.
+  const startJob = async (start) => {
     $("#data-result").className = "result"; $("#data-result").textContent = "";
-    const res = await fetch(path, { method: "POST", headers, body });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) { showResult(null, out.error || `Failed (${res.status})`); return; }
+    const out = await start();
+    if (!out) return;
+    if (!out.ok) { showResult(null, out.error || "Failed"); return; }
     jobRan = true; jobSince = Date.now() / 1000 - 2;
     pollStatus();
   };
-  $("#export").onclick = async () => {
-    if (!native) { location.href = "/api/export/download"; return; }
-    const path = await native.choose_export_path();
-    if (path) startJob("/api/export", JSON.stringify({ path }), { "Content-Type": "application/json" });
+  $("#export").onclick = () => {
+    if (!native) { location.href = `/api/export/download?token=${encodeURIComponent(TOKEN)}`; return; }
+    startJob(() => native.export_data());
   };
-  $("#import").onclick = async () => {
+  $("#import").onclick = () => {
     if (!native) { $("#import-file").click(); return; }
-    const path = await native.choose_import_path();
-    if (path) startJob("/api/import", JSON.stringify({ path }), { "Content-Type": "application/json" });
+    startJob(() => native.import_data());
   };
   $("#import-file").onchange = (e) => {
     const f = e.target.files[0];
-    if (f) startJob("/api/import/upload", f, { "Content-Type": "application/octet-stream" });
+    if (f) startJob(async () => {
+      const res = await post("/api/import/upload", f, { "Content-Type": "application/octet-stream" });
+      const out = await res.json().catch(() => ({}));
+      return res.ok ? out : { error: out.error || `Failed (${res.status})` };
+    });
     e.target.value = "";
   };
 }

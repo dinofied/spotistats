@@ -1,11 +1,19 @@
 """Tiny local HTTP server: static frontend + JSON API. Standard library only.
 
-Listens on 127.0.0.1 only, so nothing outside this PC can reach it.
+Listens on 127.0.0.1 only, so nothing outside this PC can reach it. Websites
+open in a browser on this PC can still send requests here, so:
+  - requests must be addressed to 127.0.0.1/localhost (blocks DNS rebinding);
+  - every /api call must carry TOKEN, a secret made at each launch that only
+    our own page receives (blocks forms and scripts on other sites);
+  - nothing here takes a file path: export/import to a chosen file runs from
+    the app window's native dialog (app.py), not through a web request.
 """
+import hmac
 import json
 import logging
 import mimetypes
 import re
+import secrets
 import tempfile
 import threading
 from contextlib import closing
@@ -21,6 +29,8 @@ import stats
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")  # Windows' registry may not know it
 _local = threading.local()
+TOKEN = secrets.token_urlsafe(32)  # new every launch; handed only to our own page
+TOKEN_HEADER = "X-SpotiStats-Token"
 
 
 def conn():
@@ -62,6 +72,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def allowed(self, path, q):
+        """Refuse (403) requests from other websites. True if the request may go on."""
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").lower()
+        ok = host in (f"127.0.0.1:{port}", f"localhost:{port}")
+        if ok and path.startswith("/api/"):
+            # a header for fetch(); the query only for the plain download link
+            sent = self.headers.get(TOKEN_HEADER) or (q.get("token", [""])[0] if path == "/api/export/download" else "")
+            ok = hmac.compare_digest(sent.encode(), TOKEN.encode())
+        if not ok:
+            self.close_connection = True
+            self.send_json({"error": "forbidden"}, 403)
+        return ok
+
+    def send_page(self):
+        """index.html with this launch's token filled in."""
+        data = (STATIC / "index.html").read_bytes().replace(b"{{TOKEN}}", TOKEN.encode())
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(data)
+
     def range_args(self, q):
         rng = q.get("range", ["30d"])[0]
         return stats.resolve_range(rng, q.get("from", [None])[0], q.get("to", [None])[0])
@@ -71,6 +106,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         q = parse_qs(url.query)
         path = url.path
+        if not self.allowed(path, q):
+            return
         try:
             if path == "/api/home":
                 a, b = self.range_args(q)
@@ -132,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 return self.send_file(db.COVERS_DIR / m.group(1), cache=True)
             if path == "/":
-                return self.send_file(STATIC / "index.html")
+                return self.send_page()
             m = re.fullmatch(r"/static/((?:fonts/)?[\w.-]+)", path)
             if m:
                 return self.send_file(STATIC / m.group(1))
@@ -149,21 +186,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if not self.allowed(path, {}):
+            return
         if path == "/api/refresh":  # turn the collector's saved answers into genres
             return self.send_json({"ok": True, "processed": enrich.process_fetched()})
         if path == "/api/retry-untagged":  # the collector asks the services again
             with closing(db.connect()) as c:
                 n = enrich.requeue_untagged(c)
             return self.send_json({"ok": True, "queued": n})
-        if path in ("/api/export", "/api/import"):  # path chosen in the app's native file dialog
-            target = str(self.read_json().get("path") or "")
-            if not target:
-                return self.send_json({"error": "no file chosen"}, 400)
-            if path == "/api/export":
-                ok = portable.start_job("export", portable.export_archive, target)
-            else:
-                ok = portable.start_job("import", portable.import_file, target)
-            return self.send_json({"ok": ok} if ok else {"error": "another export/import is running"}, 200 if ok else 409)
         if path == "/api/import/upload":  # browser fallback: file sent in the request body
             length = int(self.headers.get("Content-Length", 0))
             if not 0 < length <= 2_000_000_000:

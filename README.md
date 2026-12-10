@@ -113,6 +113,19 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 This removes the startup entry, the desktop shortcut and the built programs. Your
 listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to remove it too.
 
+## Privacy and security
+
+- **Nothing leaves your PC except genre lookups.** MusicBrainz, Apple and Deezer get a
+  song's title, artist and album; your history, settings and covers stay local.
+- **The app's web server only answers your own app.** It listens on 127.0.0.1 only, so
+  other computers can't reach it. Websites you visit can't use it either: every request
+  must be addressed to 127.0.0.1/localhost and carry a secret that is new at each launch
+  and only the app's own page receives.
+- **Only you pick files.** Export and import to a file go through the app window's own
+  file dialog; no request to the server can name a file on your PC.
+- **Packages are pinned** to exact versions in `requirements.txt`, so installing or
+  updating never pulls in an unreviewed release.
+
 ## Where things are
 
 | | |
