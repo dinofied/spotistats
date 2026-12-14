@@ -117,10 +117,11 @@ function initials(text) {
     .map((w) => w[0]).join("").toUpperCase() || "♪";
 }
 
-/** Album art for songs, round art for artists, a 2x2 mosaic for genres. */
+/** Album art for songs, a 2x2 mosaic for genres. Artists: their photo round (initials
+ *  too); an album cover shown for an artist with no photo stays square, like covers do. */
 function art(item, kind) {
   const covers = item.covers || [];
-  const round = kind === "artists" ? " round" : "";
+  const round = kind === "artists" && !(covers[0] || "").startsWith("album-") ? " round" : "";
   if (kind === "genres" && covers.length > 1) {
     const four = [0, 1, 2, 3].map((i) => covers[i % covers.length]);
     return `<div class="art mosaic">${four.map((c) => `<img src="/covers/${esc(c)}" alt="" loading="lazy">`).join("")}</div>`;
