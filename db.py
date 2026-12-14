@@ -80,8 +80,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     title_key     TEXT    NOT NULL,
     artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
     processed     INTEGER NOT NULL DEFAULT 0,    -- 0 queued, 2 answers fetched, 1 genres done
-    tag_source    TEXT,                          -- track | album | apple | deezer | artist | none
-    mb_wait       INTEGER NOT NULL DEFAULT 0,    -- 1: genres from Apple/Deezer for now, MusicBrainz still to ask
+    tag_source    TEXT,                          -- track | album | artist | none
     duration_ms   INTEGER,                       -- song length as Spotify reports it (if seen)
     UNIQUE (artist_id, title_key)
 );
@@ -122,7 +121,7 @@ CREATE INDEX IF NOT EXISTS tracks_pending  ON tracks (processed);
 CREATE TABLE IF NOT EXISTS fetched (
     owner      TEXT    NOT NULL,                 -- track | album | artist
     owner_id   INTEGER NOT NULL,
-    source     TEXT    NOT NULL,                 -- track | album | apple | deezer | artist
+    source     TEXT    NOT NULL,                 -- track | album | artist
     data       TEXT    NOT NULL,
     fetched_at INTEGER NOT NULL,
     PRIMARY KEY (owner, owner_id, source)
@@ -152,9 +151,18 @@ def init_schema(conn):
     track_cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
     if "duration_ms" not in track_cols:
         conn.execute("ALTER TABLE tracks ADD COLUMN duration_ms INTEGER")
-    if "mb_wait" not in track_cols:
-        conn.execute("ALTER TABLE tracks ADD COLUMN mb_wait INTEGER NOT NULL DEFAULT 0")
-    conn.execute("CREATE INDEX IF NOT EXISTS tracks_mb_wait ON tracks (mb_wait) WHERE mb_wait=1")
+    # Apple and Deezer no longer give genres (store categories: nearly all "Alternative").
+    # Songs that got theirs go back in the queue for MusicBrainz; their answers are dropped.
+    conn.execute("DELETE FROM track_tags WHERE track_id IN "
+                 "(SELECT id FROM tracks WHERE tag_source IN ('apple', 'deezer'))")
+    conn.execute("UPDATE tracks SET processed=0, tag_source=NULL WHERE tag_source IN ('apple', 'deezer')")
+    conn.execute("DELETE FROM fetched WHERE source IN ('apple', 'deezer')")
+    if "mb_wait" in track_cols:  # from the version that showed Apple's/Deezer's genres while waiting
+        conn.execute("DROP INDEX IF EXISTS tracks_mb_wait")
+        try:
+            conn.execute("ALTER TABLE tracks DROP COLUMN mb_wait")
+        except sqlite3.OperationalError:
+            pass  # an SQLite too old to drop columns: the unused column does no harm
     album_cols = {r[1] for r in conn.execute("PRAGMA table_info(albums)")}
     if "cover_print" not in album_cols:
         conn.execute("ALTER TABLE albums ADD COLUMN cover_print TEXT")

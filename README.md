@@ -43,22 +43,19 @@ lookups keep working.
 
 ## Genres
 
-No accounts or keys needed. For each new song the first source that finds something wins:
+Genres come from [MusicBrainz](https://musicbrainz.org), whose detailed genres are
+curated by its community. No accounts or keys needed. For each new song the first that
+has genres wins:
 
-1. [MusicBrainz](https://musicbrainz.org), the song itself (detailed, community-curated genres)
-2. MusicBrainz, the song's album
-3. Apple (iTunes Search), one broad genre for the song, e.g. "Alternative"
-4. Deezer, the broad genres of the song's album
-5. MusicBrainz, the artist
+1. the song itself
+2. the song's album
+3. the artist
 
-Apple and Deezer cover small artists MusicBrainz doesn't know.
-
-MusicBrainz is slow (one request every 2 seconds, a few per song) and is often too busy
-to answer for hours, so Apple and Deezer are asked first: a new song gets their genre
-within minutes. MusicBrainz is asked in its own queue, most-listened songs first, and when
-it answers the song switches to whatever the order above gives, exactly as if MusicBrainz
-had answered first. The Genres page says how many songs still have Apple's or Deezer's
-genre for now.
+Songs are looked up most-listened first. MusicBrainz is slow (one request every 2 seconds,
+a few per song) and at busy hours it turns many requests away, so a large import can take
+weeks to get all its genres; songs MusicBrainz doesn't know at all stay Untagged. Apple's
+and Deezer's genres are not used: they are store categories, and most songs came out
+"Alternative".
 
 **Artist pictures** come from Deezer too. Windows only gets the album cover from Spotify,
 so the collector looks each artist up on Deezer once (most-listened first, 1 request a
@@ -84,15 +81,15 @@ songs ranked by time (Songs only, when none of the songs has album info); an alb
 
 The work is split so the collector stays light and the app never waits on the network:
 
-- **songCollector** asks the services about each new song in the background, about 20 seconds
-  after recording it (and every 2 minutes for anything still queued). It only saves their raw
-  answers, stopping at the first service that has a genre.
+- **songCollector** asks MusicBrainz about each new song in the background, about 20 seconds
+  after recording it (and every 2 minutes for anything still queued). It only saves the raw
+  answers, stopping at the first (song, album, artist) that has a genre.
 - **The app** turns those saved answers into genres when it opens, and whenever more arrive.
   This takes milliseconds, so your stats are complete right away. It all happens quietly;
   click **Update now** to see how many songs are still waiting for genres.
 
 Requests wait in one queue per service, with wide gaps well under each limit: MusicBrainz
-1 every 2 seconds, Apple 10 a minute, Deezer 1 a second. If a service still refuses a
+1 every 2 seconds, Deezer 1 a second. If a service still refuses a
 request, the song goes back in line and that service waits: 30 minutes if the refusal was
 aimed at us (longer if it asks for longer). At busy hours MusicBrainz turns away part of
 everyone's requests; those refusals only wait 1, 2, 4... minutes (up to 30). The queue, the answers saved so far and the timers are all kept on
@@ -148,9 +145,9 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 
 ## Privacy and security
 
-- **Nothing leaves your PC except genre and picture lookups.** MusicBrainz, Apple and
-  Deezer get a song's title, artist and album (Deezer also an artist's name and an
-  album's title, for the pictures); your history, settings and covers stay local.
+- **Nothing leaves your PC except genre and picture lookups.** MusicBrainz gets a song's
+  title, artist and album, Deezer an artist's name and an album's title (for the
+  pictures); your history, settings and covers stay local.
 - **The app's web server only answers your own app.** It listens on 127.0.0.1 only, so
   other computers can't reach it. Websites you visit can't use it either: every request
   must be addressed to 127.0.0.1/localhost and carry a secret that is new at each launch
@@ -191,7 +188,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | File | What it does |
 |---|---|
 | `songCollector.py` | reads Spotify's now-playing info from Windows, writes listens to SQLite |
-| `enrich.py` | genre lookup for new songs (MusicBrainz, Apple, Deezer) |
+| `enrich.py` | genre lookup for new songs (MusicBrainz), covers and artist pictures (Deezer) |
 | `stats.py` | rankings and insights queries |
 | `portable.py` | export/import of all data as one .zip |
 | `spotify_history.py` | import of Spotify's own listening history download |

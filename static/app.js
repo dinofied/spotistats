@@ -228,7 +228,6 @@ async function renderList(kind, token) {
   if (kind === "genres") {
     footer.push("Each song's full listening time counts toward every genre it's tagged with, so genre totals add up to more than your total time.");
     if (d.summary.untagged_ms) footer.push(`${fmtTime(d.summary.untagged_ms)} of listening is on songs with no tags found anywhere.`);
-    if (d.summary.musicbrainz_tracks) footer.push(`${plural(d.summary.musicbrainz_tracks, "song")} ${d.summary.musicbrainz_tracks === 1 ? "has" : "have"} Apple's or Deezer's genres for now. MusicBrainz's more detailed ones replace them as they come in, most-listened songs first.`);
   }
   const sortSeg = SORTABLE.has(kind) ? `<div class="list-head"><span>Ranked by</span><div class="seg small" id="sort">
       <button data-sort="time" class="${sort === "time" ? "active" : ""}">Time listened</button>
@@ -493,8 +492,7 @@ async function renderSettings(token) {
     </div>
     <div class="card">
     <h2>Genre lookups</h2>
-    <p class="hint sources">Genres come from <b>MusicBrainz</b> (the song, then its album). If it has nothing,
-      <b>Apple</b> and <b>Deezer</b> give a broad genre, and the artist's MusicBrainz genres are the last resort.
+    <p class="hint sources">Genres come from <b>MusicBrainz</b>: the song, then its album, then the artist.
       No accounts or keys needed.</p>
     <div class="grid3">
       <div class="field"><label for="minlisten">Min listen (seconds)</label>
@@ -1072,7 +1070,7 @@ function showStatus(s) {
   }
   if (s.paused_min) {
     pill.classList.add("error");
-    pill.textContent = `The genre services are busy. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
+    pill.textContent = `MusicBrainz is busy. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
   } else {
     pill.classList.remove("error");
     pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;

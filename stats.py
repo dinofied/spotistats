@@ -47,13 +47,11 @@ def summary(conn, a, b):
         """SELECT COUNT(*) FROM tracks WHERE processed<>1""").fetchone()[0]
     untagged = conn.execute(
         """SELECT COALESCE(SUM(l.ms_listened),0) FROM listens l JOIN tracks t ON t.id=l.track_id
-           WHERE t.processed=1 AND t.tag_source='none' AND t.mb_wait=0 AND l.started_at>=? AND l.started_at<?""",
+           WHERE t.processed=1 AND t.tag_source='none' AND l.started_at>=? AND l.started_at<?""",
         (a, b),
     ).fetchone()[0]
-    musicbrainz = conn.execute(
-        """SELECT COUNT(*) FROM tracks WHERE mb_wait=1 AND processed=1""").fetchone()[0]
     out = dict(row)
-    out.update(pending_tracks=pending, untagged_ms=untagged, musicbrainz_tracks=musicbrainz)
+    out.update(pending_tracks=pending, untagged_ms=untagged)
     return out
 
 
