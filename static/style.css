@@ -432,6 +432,9 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   display: flex; flex-direction: column; max-height: 100%;
 }
 .detail-card.no-anim, .detail-card.no-anim * { transition: none !important; }
+/* app.js warmDetail: an invisible copy played once after launch, so the GPU is ready. */
+.detail.warm { position: fixed; top: 0; right: 0; width: var(--detail-w); opacity: .01; pointer-events: none; z-index: -1; }
+.detail.warm.in .detail-inner { opacity: 1; transform: none; }
 .detail-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-height: 0; }
 .detail-inner { contain: strict; }  /* changes inside never re-lay out the page */
 /* Artist: round picture, smaller while a long list needs the room. */

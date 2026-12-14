@@ -870,6 +870,22 @@ function readyCover(d) {
   return Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
 }
 
+/** The first time the window draws the details sliding in and the cover's soft shadow,
+ *  the GPU sets them up (30-40 ms each on a large screen), which froze the first song or
+ *  artist opened for a moment. So once, right after launch, an invisible copy of the
+ *  panel (same size, cover, round picture and fade) plays at the screen's edge. */
+function warmDetail() {
+  const box = document.createElement("div");
+  box.className = "detail warm";
+  box.setAttribute("aria-hidden", "true");
+  box.innerHTML = `<div class="detail-inner"><div class="detail-card"><div class="detail-body">
+    <h2 class="detail-title">&nbsp;</h2><div class="art placeholder"></div><div class="art placeholder round"></div>
+    </div></div></div>`;
+  appEl.append(box);
+  requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add("in")));
+  setTimeout(() => box.remove(), 700);
+}
+
 function closeDetail() {
   if (detail.id == null) return;
   detail.id = null; detail.tab = null; detail.token++;
@@ -1077,6 +1093,6 @@ setInterval(updateWhen, 30 * 1000);
   try { dataVersion = (await api("/api/changes")).version; } catch {}
   updateWhen();
   fadeStartCover();
-  render();
+  render().then(() => requestAnimationFrame(warmDetail));
   pollStatus();
 })();
