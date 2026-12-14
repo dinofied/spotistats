@@ -439,11 +439,12 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .detail-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-height: 0; }
 .detail-inner { contain: strict; }  /* changes inside never re-lay out the page */
 /* Artist (round) or genre (mosaic) picture, smaller while a long list needs the room. */
-.detail-body .art.pic { width: 220px; max-width: 100%; flex: none;
+.detail-body .art.pic { width: 260px; max-width: 100%; flex: none;
   transition: width .45s cubic-bezier(.3,.7,.2,1), font-size .45s ease; }
 .detail-body .art.round { border-radius: 50%; }
-.detail-body .art.pic { width: var(--pic, 220px); font-size: calc(var(--pic, 220px) * .29); }  /* --pic: set by fitDetailList */
-.detail-tabs { margin-top: 14px; flex: none; }
+.detail-body .art.pic { width: var(--pic, 260px); font-size: calc(var(--pic, 260px) * .29); }  /* --pic: set by fitDetailList */
+.detail-tabs { margin-top: 16px; flex: none; }
+.detail-tabs.seg.small button { padding: 4px 12px; font-size: 13px; }
 
 /* A cover shown large over the page (click a picture in the details). */
 .lightbox {
@@ -465,21 +466,21 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .detail-list.scrolls { mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
 .detail-list.scrolls:not(.sizing) { overflow-y: auto; }
 .detail-list-inner.fade-in { animation: detail-swap .3s cubic-bezier(.3,.7,.2,1) both; }
-.drow { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; }
+.drow { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; }
 .drow:hover { background: var(--hover); }
-.drank { width: 22px; flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.detail-body .drow .art { width: 36px; flex: none; margin: 0; border-radius: 6px; box-shadow: none; font-size: 13px; }
+.drank { width: 24px; flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.detail-body .drow .art { width: 42px; flex: none; margin: 0; border-radius: 6px; box-shadow: none; font-size: 15px; }
 .dmain { min-width: 0; flex: 1; }
-.dname { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dnums { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dname { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dnums { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dempty { padding: 12px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 .detail-body.swap { animation: detail-swap .3s cubic-bezier(.3,.7,.2,1) both; }
 @keyframes detail-swap { from { opacity: 0; transform: translateX(24px); } }
-.detail-title { font-size: 21px; line-height: 1.25; margin-bottom: 14px; overflow-wrap: anywhere; }
-.detail-body .art { width: 100%; border-radius: 14px; box-shadow: 0 8px 28px rgba(31, 30, 29, .14); margin-bottom: 14px; font-size: 64px; }
-.detail-sub { font-size: 14px; color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
-.detail-len { font-size: 13px; color: var(--muted); }
-.detail-stats { font-size: 13px; color: var(--accent-strong); font-weight: 600; margin-top: 2px; }
+.detail-title { font-size: 24px; line-height: 1.25; margin-bottom: 14px; overflow-wrap: anywhere; }
+.detail-body .art { width: 100%; border-radius: 16px; box-shadow: 0 8px 28px rgba(31, 30, 29, .14); margin-bottom: 16px; font-size: 72px; }
+.detail-sub { font-size: 15px; color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.detail-len { font-size: 14px; color: var(--muted); }
+.detail-stats { font-size: 14px; color: var(--accent-strong); font-weight: 600; margin-top: 2px; }
 .detail-len, .detail-stats { font-variant-numeric: lining-nums tabular-nums; }
 .detail-close {
   position: absolute; top: -34px; right: calc(-1 * var(--x-off, 34px)); width: 30px; height: 30px; padding: 0;

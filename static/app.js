@@ -699,7 +699,7 @@ const songLength = (ms) => {
  *  decides where the list ends up. */
 const VIEW_W = 880, VIEW_PAD = 36, COMPACT_PAD = 16;  // .view: max-width, padding (border-box)
 const COMPACT_W = 600;   // style.css: @container page (max-width: 600px)
-const LIST_W = VIEW_W - 2 * VIEW_PAD, LIST_MIN = 660, CARD_W = 340, CARD_MIN = 200;
+const LIST_W = VIEW_W - 2 * VIEW_PAD, LIST_MIN = 660, CARD_W = 400, CARD_MIN = 230;
 const mainEl = $("main"), topbarEl = $(".topbar");
 let lastMainW = 0;
 const detailVars = {};
@@ -788,7 +788,7 @@ function detailListHtml(d, tab, kind) {
 
 // Artist/genre picture: full size, the smallest it may get, and how many list rows it
 // makes room for (shrinking only as much as needed for those, never more).
-const PIC_FULL = 220, PIC_SMALL = 112, LIST_ROWS = 5;
+const PIC_FULL = 260, PIC_SMALL = 130, LIST_ROWS = 5;
 const detailCard = $(".detail-card"), detailInner = $(".detail-inner");
 
 /** Show (or re-fit) the artist's or genre's album or song list: as tall as its rows, up
