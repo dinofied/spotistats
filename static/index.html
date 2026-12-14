@@ -44,7 +44,7 @@
     </aside>
 
     <main>
-      <div class="page">
+      <!-- Title and date range span the full width, so they stay put when song details open. -->
       <header class="topbar">
         <h1 id="title">Home</h1>
         <div class="range" id="range">
@@ -69,16 +69,19 @@
           <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
         </div>
       </header>
-      <section id="view" class="view"></section>
+      <div class="page">
+        <section id="view" class="view"></section>
       </div>
       <!-- Song details: slide in beside the page when a song is clicked. Inside <main>,
            so the page and the details share one scrollbar at the window's edge. -->
       <aside id="detail" class="detail" aria-label="Song details" aria-hidden="true">
         <div class="detail-inner">
-          <button class="detail-close" id="detail-close" title="Close" aria-label="Close song details">
-            <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
-          </button>
-          <div class="detail-body" id="detail-body"></div>
+          <div class="detail-card">
+            <button class="detail-close" id="detail-close" title="Close" aria-label="Close song details">
+              <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+            </button>
+            <div class="detail-body" id="detail-body"></div>
+          </div>
         </div>
       </aside>
     </main>

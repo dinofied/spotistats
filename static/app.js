@@ -678,6 +678,22 @@ const songLength = (ms) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+/** Size and place the details: the column takes whatever the list doesn't need (at
+ *  least 280px), and the card is centered between the list's right edge and the
+ *  screen's, which differ from the column's edges by the page margin and the scrollbar. */
+const PAGE_W = 880;  // .view max-width (box-sizing: border-box, so its padding is inside)
+const mainEl = $("main"), topbarEl = $(".topbar");
+function layoutDetail() {
+  const gutters = mainEl.offsetWidth - mainEl.clientWidth;  // scrollbar space, on both edges
+  appEl.style.setProperty("--detail-w", `${Math.max(280, mainEl.clientWidth - PAGE_W)}px`);
+  const pad = parseFloat(getComputedStyle(view).paddingRight) || 0;
+  appEl.style.setProperty("--detail-shift", `${(gutters / 2 - pad) / 2}px`);
+  appEl.style.setProperty("--topbar-h", `${topbarEl.offsetHeight}px`);
+}
+new ResizeObserver(layoutDetail).observe(mainEl);
+new ResizeObserver(layoutDetail).observe(topbarEl);
+new ResizeObserver(layoutDetail).observe(view);
+
 function markSelected() {
   view.querySelectorAll("[data-track]").forEach((r) =>
     r.classList.toggle("selected", detail.id != null && Number(r.dataset.track) === detail.id));
@@ -703,6 +719,7 @@ async function showDetail(id, { refresh = false } = {}) {
   markLoaded(detailBody);
   if (swap) { detailBody.classList.remove("swap"); void detailBody.offsetWidth; detailBody.classList.add("swap"); }
   if (opening) {
+    layoutDetail();
     appEl.classList.add("detail-open");
     detailEl.setAttribute("aria-hidden", "false");
   }

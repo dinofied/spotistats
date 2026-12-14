@@ -120,17 +120,20 @@ nav button.active { background: var(--accent-soft); color: var(--accent-strong);
 .update-when { font-size: 11.5px; color: var(--faint); }
 
 /* ------------------------------------------------------------------ main */
-/* <main> scrolls (its scrollbar stays at the window's right edge) and holds two columns:
-   the page, and the song details, 0 wide until a song is clicked. Animating the column
-   width lets the centered page glide left as the details come in. */
+/* <main> scrolls (its scrollbar stays at the window's right edge). The title and date
+   range span its full width and never move; below them sit the page and the song
+   details, 0 wide until a song is clicked. Animating the column width lets the list
+   glide left as the details come in. app.js sizes --detail-w to the room the list
+   doesn't need, and --detail-shift centers the details between list and screen edge. */
 main {
   overflow-y: auto; min-width: 0; scrollbar-gutter: stable both-edges;  /* scrollbar never shifts the layout */
   display: grid; grid-template-columns: minmax(0, 1fr) 0px; align-items: start;
   transition: grid-template-columns .4s cubic-bezier(.3,.7,.2,1);
 }
 .detail-open main { grid-template-columns: minmax(0, 1fr) var(--detail-w); }
-.page { min-width: 0; }
+.page { min-width: 0; grid-column: 1; grid-row: 2; }
 .topbar {
+  grid-column: 1 / -1; grid-row: 1;
   position: sticky; top: 0; z-index: 2;
   display: flex; flex-direction: column; align-items: center; gap: 12px;
   padding: 24px 36px 18px; text-align: center;
@@ -413,15 +416,20 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 /* No panel of its own: no background, border or shadow. The page's elements glide
    left as the column opens and the details slide in beside them from the right.
    Pinned to the top of the scroll area, so they stay in view while the list scrolls. */
-.detail { position: sticky; top: 0; height: 100vh; overflow: hidden; min-width: 0; }
+.detail { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 0; height: 100vh; overflow: hidden; min-width: 0; }
 /* Fixed width inside, so the content doesn't squeeze while the column opens. */
 .detail-inner {
   width: var(--detail-w); height: 100%; overflow-y: auto; display: flex; flex-direction: column;
-  padding: 56px 32px 32px 8px; opacity: 0; transform: translateX(72px);
+  padding: calc(var(--topbar-h, 130px) + 16px) 0 32px; opacity: 0; transform: translateX(72px);
   transition: opacity .22s ease, transform .4s cubic-bezier(.3,.7,.2,1);
 }
 .detail-open .detail-inner { opacity: 1; transform: none; transition-duration: .3s, .45s; transition-delay: .06s, .02s; }
-.detail-body { margin: auto 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
+/* The card: centered in the free space, with the x just above and right of it. */
+.detail-card {
+  position: relative; margin: auto; width: min(340px, 100% - 80px);
+  transform: translateX(var(--detail-shift, 0px));
+}
+.detail-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
 .detail-body.swap { animation: detail-swap .3s cubic-bezier(.3,.7,.2,1) both; }
 @keyframes detail-swap { from { opacity: 0; transform: translateX(24px); } }
 .detail-title { font-size: 21px; line-height: 1.25; margin-bottom: 14px; overflow-wrap: anywhere; }
@@ -431,7 +439,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .detail-stats { font-size: 13px; color: var(--accent-strong); font-weight: 600; margin-top: 2px; }
 .detail-len, .detail-stats { font-variant-numeric: lining-nums tabular-nums; }
 .detail-close {
-  position: absolute; top: 14px; right: 14px; width: 30px; height: 30px; padding: 0;
+  position: absolute; top: -34px; right: -34px; width: 30px; height: 30px; padding: 0;
   display: grid; place-items: center; border: 0; border-radius: 8px; background: none;
   color: var(--faint); cursor: pointer; transition: background-color .15s ease, color .15s ease;
 }
@@ -441,7 +449,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 /* When the details squeeze the page (smaller screens), the page compacts to its own width. */
 .page { container: page / inline-size; }
 @container page (max-width: 720px) {
-  .topbar, .view { padding-left: 16px; padding-right: 16px; }
+  .view { padding-left: 16px; padding-right: 16px; }
   .seg { flex-wrap: wrap; justify-content: center; }
   .row { grid-template-columns: 30px 40px minmax(0, 1fr) 92px; gap: 10px; padding: 8px 12px; }
   .row .art { width: 40px; font-size: 15px; }
