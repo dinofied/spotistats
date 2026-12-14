@@ -442,7 +442,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .detail-body .art.pic { width: 260px; max-width: 100%; flex: none;
   transition: width .45s cubic-bezier(.3,.7,.2,1), font-size .45s ease; }
 .detail-body .art.round { border-radius: 50%; }
-.detail-body .art.pic { width: var(--pic, 260px); font-size: calc(var(--pic, 260px) * .29); }  /* --pic: set by fitDetailList */
+.detail-body .art.pic { width: var(--pic, var(--pic-full, 260px)); font-size: calc(var(--pic, var(--pic-full, 260px)) * .29); }  /* --pic-full: sizePicture, --pic: fitDetailList */
 .detail-tabs { margin-top: 16px; flex: none; }
 .detail-tabs.seg.small button { padding: 4px 12px; font-size: 13px; }
 

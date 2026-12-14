@@ -786,9 +786,42 @@ function detailListHtml(d, tab, kind) {
   return `<div class="detail-list-inner">${rows.join("") || `<div class="dempty">Nothing in this period</div>`}</div>`;
 }
 
-// Artist/genre picture: full size, the smallest it may get, and how many list rows it
-// makes room for (shrinking only as much as needed for those, never more).
-const PIC_FULL = 260, PIC_SMALL = 130, LIST_ROWS = 5;
+// The picture's smallest size (artist/genre, for a long list), and how many list rows it
+// makes room for (shrinking only as much as needed for those, never more). Its full size
+// is set per picture by sizePicture().
+const PIC_SMALL = 130, LIST_ROWS = 5, PIC_NO_IMAGE = 300;
+// Every details picture (song, artist, genre) is shown at one size: the largest that
+// stretches none of them, i.e. the album covers' own 300 px (Windows saves them at
+// 300x300; artist photos are 500, genre mosaics 2x300, so those are only scaled down).
+const PIC_SIZE = 300;
+
+/** A picture's own resolution in px: a cover's or photo's width, a genre mosaic's two
+ *  tiles side by side; null while still loading, PIC_NO_IMAGE for initials. */
+function nativeSize(art) {
+  const imgs = [...art.querySelectorAll("img")];
+  if (!imgs.length) return PIC_NO_IMAGE;
+  const ws = imgs.map((i) => i.naturalWidth || 0);
+  if (ws.some((w) => !w)) return null;
+  return art.classList.contains("mosaic") ? 2 * Math.min(...ws) : Math.min(...ws);
+}
+/** The largest a picture may be shown without stretching past its own pixels (Windows
+ *  display scaling counted), and never past `room`. */
+const sharpMax = (art, room) => Math.round(Math.min(room, (nativeSize(art) ?? 260) / devicePixelRatio));
+
+/** The details picture at PIC_SIZE (smaller if the card is narrower, or if this one
+ *  picture has fewer pixels than that, so it is never stretched). */
+function sizePicture() {
+  const pic = detailBody.querySelector(".art.pic");
+  if (!pic) return;
+  if (nativeSize(pic) == null)  // not loaded yet: size it again once it is
+    pic.querySelectorAll("img").forEach((i) => i.addEventListener("load", sizePicture, { once: true }));
+  detail.picFull = sharpMax(pic, Math.min(detailCard.clientWidth, PIC_SIZE / devicePixelRatio));
+  detailCard.classList.add("no-anim");
+  detailCard.style.setProperty("--pic-full", `${detail.picFull}px`);
+  void detailCard.offsetHeight;
+  detailCard.classList.remove("no-anim");
+  if (LISTS.has(detail.kind) && detail.tab) fitDetailList(false);
+}
 const detailCard = $(".detail-card"), detailInner = $(".detail-inner");
 
 /** Show (or re-fit) the artist's or genre's album or song list: as tall as its rows, up
@@ -815,7 +848,7 @@ function fitDetailList(animate, from) {
   const cs = getComputedStyle(detailInner);
   const room = detailInner.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
   const natural = list.firstElementChild.offsetHeight;
-  const picNow = pic ? pic.offsetHeight : 0, picFull = Math.min(PIC_FULL, detailCard.clientWidth);
+  const picNow = pic ? pic.offsetHeight : 0, picFull = Math.min(detail.picFull || 260, detailCard.clientWidth);
   const others = detailCard.offsetHeight - list.offsetHeight - picNow;  // everything but list and picture
   const rowH = list.querySelector(".drow")?.offsetHeight || 48;
   const want = Math.min(natural, rowH * LIST_ROWS);  // the list shows at least this much
@@ -867,6 +900,7 @@ async function showDetail(kind, id, { refresh = false } = {}) {
   const html = LISTS.has(kind) ? listDetailHtml(d, kind) : trackDetailHtml(d);
   detailBody.innerHTML = html.replace(' loading="lazy"', "");  // already loaded; lazy would wait for the slide
   markLoaded(detailBody);
+  sizePicture();
   if (LISTS.has(kind) && detail.tab) showDetailList(detail.tab, { animate: false });  // new range: same list
   if (swap) { detailBody.classList.remove("swap"); void detailBody.offsetWidth; detailBody.classList.add("swap"); }
   if (opening) {
@@ -913,6 +947,7 @@ document.body.append(lightbox);
 function openLightbox(art) {
   const big = art.cloneNode(true);
   big.className = art.className.replace(/\bpic\b/, "").trim();
+  big.style.width = `min(80vmin, ${sharpMax(art, 640)}px)`;  // large, but never past its own pixels
   big.querySelectorAll("img").forEach((i) => { i.removeAttribute("loading"); i.classList.add("loaded"); });
   lightbox.replaceChildren(big);
   lightbox.hidden = false;
