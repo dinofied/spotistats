@@ -78,7 +78,7 @@ function activate(seg, btn) {
   placePill(seg);
 }
 const replacePills = () => document.querySelectorAll(".seg.has-pill").forEach((s) => placePill(s, false));
-new ResizeObserver(replacePills).observe(document.querySelector("main"));  // window resizes, and the song details opening
+new ResizeObserver(replacePills).observe(document.querySelector(".page"));  // window resizes, and the song details opening
 document.fonts?.ready.then(replacePills);  // widths change once the fonts are in
 
 // Covers fade in once loaded instead of popping in.

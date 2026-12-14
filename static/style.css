@@ -64,14 +64,7 @@ body {
 button, input, textarea { font: inherit; color: inherit; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Third column: the song detail panel, 0 wide until a song is clicked. Animating the
-   column width lets the centered page glide left as the panel comes in. */
-.app {
-  --detail-w: clamp(280px, 28vw, 380px);
-  display: grid; grid-template-columns: 232px minmax(0, 1fr) 0px; height: 100vh;
-  transition: grid-template-columns .4s cubic-bezier(.3,.7,.2,1);
-}
-.app.detail-open { grid-template-columns: 232px minmax(0, 1fr) var(--detail-w); }
+.app { --detail-w: clamp(280px, 28vw, 380px); display: grid; grid-template-columns: 232px 1fr; height: 100vh; }
 
 /* ---------------------------------------------------------------- sidebar */
 .sidebar {
@@ -127,7 +120,16 @@ nav button.active { background: var(--accent-soft); color: var(--accent-strong);
 .update-when { font-size: 11.5px; color: var(--faint); }
 
 /* ------------------------------------------------------------------ main */
-main { overflow-y: auto; min-width: 0; scrollbar-gutter: stable both-edges; }  /* scrollbar never shifts the layout */
+/* <main> scrolls (its scrollbar stays at the window's right edge) and holds two columns:
+   the page, and the song details, 0 wide until a song is clicked. Animating the column
+   width lets the centered page glide left as the details come in. */
+main {
+  overflow-y: auto; min-width: 0; scrollbar-gutter: stable both-edges;  /* scrollbar never shifts the layout */
+  display: grid; grid-template-columns: minmax(0, 1fr) 0px; align-items: start;
+  transition: grid-template-columns .4s cubic-bezier(.3,.7,.2,1);
+}
+.detail-open main { grid-template-columns: minmax(0, 1fr) var(--detail-w); }
+.page { min-width: 0; }
 .topbar {
   position: sticky; top: 0; z-index: 2;
   display: flex; flex-direction: column; align-items: center; gap: 12px;
@@ -409,8 +411,9 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .place[data-track]:hover .art { transform: translateY(-2px); box-shadow: var(--shadow); }
 [data-track]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* No panel of its own: no background, border or shadow. The page's elements glide
-   left as the column opens and the details slide in beside them from the right. */
-.detail { position: relative; overflow: hidden; min-width: 0; }
+   left as the column opens and the details slide in beside them from the right.
+   Pinned to the top of the scroll area, so they stay in view while the list scrolls. */
+.detail { position: sticky; top: 0; height: 100vh; overflow: hidden; min-width: 0; }
 /* Fixed width inside, so the content doesn't squeeze while the column opens. */
 .detail-inner {
   width: var(--detail-w); height: 100%; overflow-y: auto; display: flex; flex-direction: column;
@@ -436,7 +439,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .detail-close:focus-visible { outline: 2px solid var(--accent-soft); }
 .detail-close svg { width: 16px; height: 16px; stroke-width: 1.8; }
 /* When the details squeeze the page (smaller screens), the page compacts to its own width. */
-main { container: page / inline-size; }
+.page { container: page / inline-size; }
 @container page (max-width: 720px) {
   .topbar, .view { padding-left: 16px; padding-right: 16px; }
   .seg { flex-wrap: wrap; justify-content: center; }
@@ -447,7 +450,7 @@ main { container: page / inline-size; }
   .summary, .tiles { grid-template-columns: repeat(2, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .app, .detail-inner { transition: none; }
+  main, .detail-inner { transition: none; }
   .detail-body.swap { animation: none; }
 }
 
@@ -462,7 +465,7 @@ main { container: page / inline-size; }
   .summary, .tiles { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
-  .app, .app.detail-open { grid-template-columns: 1fr; }
+  .app { grid-template-columns: 1fr; }
   .sidebar { flex-direction: row; padding: 8px 12px; align-items: center; }
   .brand { padding: 0 8px 0 0; }
   nav { flex-direction: row; overflow-x: auto; }
