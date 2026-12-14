@@ -129,7 +129,7 @@ nav button.active { background: var(--accent-soft); color: var(--accent-strong);
 main {
   overflow-y: auto; min-width: 0; scrollbar-gutter: stable both-edges;  /* scrollbar never shifts the layout */
   display: grid; grid-template-columns: var(--page-closed, minmax(0, 1fr)) 0px; align-items: start;
-  transition: grid-template-columns .75s cubic-bezier(.45, 0, .2, 1);
+  transition: grid-template-columns .58s cubic-bezier(.45, 0, .2, 1);
 }
 .detail-open main { grid-template-columns: var(--page-open) var(--detail-w); }
 main.no-anim { transition: none; }  /* window resizes apply at once */
@@ -425,7 +425,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   padding: calc(var(--topbar-h, 130px) + 16px) 0 32px; opacity: 0; transform: translateX(72px);
   transition: opacity .25s ease, transform .5s cubic-bezier(.3,.7,.2,1);
 }
-.detail-open .detail-inner { opacity: 1; transform: none; transition-duration: .45s, .7s; transition-delay: .15s, .1s; }
+.detail-open .detail-inner { opacity: 1; transform: none; transition-duration: .38s, .56s; transition-delay: .12s, .08s; }
 /* The card: placed by app.js one gap after the list, with the x just above and right of it. */
 .detail-card { position: relative; margin: auto 0 auto var(--card-x, 40px); width: var(--card-w, 280px); flex: none; }
 .detail-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
