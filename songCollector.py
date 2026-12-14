@@ -271,7 +271,7 @@ class LookupWorker(threading.Thread):
 
 
 class PictureWorker(LookupWorker):
-    """Looks up artist pictures (Deezer), most-listened artists first. Its own
+    """Looks up album covers and artist pictures (Deezer), most-listened first. Its own
     thread, so a long wait on a genre service doesn't hold pictures back."""
 
     def __init__(self):
@@ -284,9 +284,10 @@ class PictureWorker(LookupWorker):
         while True:
             try:
                 with closing(db.connect()) as c:
-                    queued, bigs = enrich.pictures_queued(c), enrich.bigs_queued(c)
-                if queued or bigs:
-                    log.info("looking up pictures for %d artist(s), 1000px copies for %d", queued, bigs)
+                    covers, queued, bigs = enrich.covers_queued(c), enrich.pictures_queued(c), enrich.bigs_queued(c)
+                if covers or queued or bigs:
+                    log.info("looking up covers for %d album(s), pictures for %d artist(s), 1000px copies for %d",
+                             covers, queued, bigs)
                     enrich.run_pictures()
             except Exception:
                 log.exception("picture pass failed")

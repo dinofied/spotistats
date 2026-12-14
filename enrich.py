@@ -348,6 +348,8 @@ def deezer_artist_picture(name):
 
 
 BIG = "1000x1000"  # the size asked of Deezer's image server for the details and the large view
+COVER = "300x300"  # a cover found on Deezer for the lists: the size Windows gives for the songs it plays
+BIG_COVER_MIN_MS = 60 * 60_000  # a cover found on Deezer gets its 1000x1000 copy once the album has 1 hour of listening
 BIG_RETRY = 86400  # a missed 1000x1000 copy is asked again after a day (Deezer's image server is sometimes slow to make a size)
 
 
@@ -367,7 +369,9 @@ def deezer_album_cover(artist, title):
             if _same((r.get("artist") or {}).get("name"), artist)
             and (_same(r.get("title"), title) or db.title_key(r.get("title")) == db.title_key(title))]
     hits.sort(key=lambda r: db.title_key(r.get("title")) != db.title_key(title))  # exact title first
-    return [r["cover_big"] for r in hits[:3] if PICTURE_HOSTS.match(r.get("cover_big") or "")]
+    # an album without artwork has an empty image id: .../cover//500x500-...
+    return [r["cover_big"] for r in hits[:3]
+            if PICTURE_HOSTS.match(r.get("cover_big") or "") and "/cover//" not in r["cover_big"]]
 
 
 def _thumb_url(url):
@@ -559,16 +563,34 @@ def pictures_queued(conn):
                         (time.time() - PICTURE_RETRY,)).fetchone()[0]
 
 
+# Albums listened to that have no cover (Windows only gives covers for songs played while
+# the collector runs, so imported albums have none), most-listened first.
+_COVER_QUEUE_SQL = """SELECT al.id, al.title, ar.name AS artist FROM albums al
+    JOIN artists ar ON ar.id=al.artist_id
+    JOIN (SELECT t.album_id, SUM(l.ms_listened) AS ms FROM listens l
+          JOIN tracks t ON t.id=l.track_id GROUP BY t.album_id) p ON p.album_id=al.id
+    WHERE al.cover IS NULL AND al.cover_checked < ?
+    ORDER BY p.ms DESC, al.id"""
+
+
+def covers_queued(conn):
+    """Albums still waiting for a cover lookup."""
+    return conn.execute(f"SELECT COUNT(*) FROM ({_COVER_QUEUE_SQL})",
+                        (time.time() - PICTURE_RETRY,)).fetchone()[0]
+
+
 # Pictures that have a small copy here but no 1000x1000 one yet: artists with a Deezer
-# photo, and albums with a cover (from Windows; Deezer's copy must show the same image).
+# photo, albums with a cover from Windows (Deezer's copy must show the same image), and
+# albums with a cover from Deezer that have an hour of listening (the copy is Deezer's own).
 _BIG_ARTISTS_SQL = """SELECT ar.id, ar.name, ar.picture FROM artists ar
     WHERE ar.picture IS NOT NULL AND ar.picture_big IS NULL AND ar.big_checked < ?
     ORDER BY ar.id"""
-_BIG_ALBUMS_SQL = """SELECT al.id, al.title, al.cover, al.cover_print, ar.name AS artist FROM albums al
+_BIG_ALBUMS_SQL = """SELECT al.id, al.title, al.cover, al.cover_print, al.cover_src, ar.name AS artist FROM albums al
     JOIN artists ar ON ar.id=al.artist_id
     LEFT JOIN (SELECT t.album_id, SUM(l.ms_listened) AS ms FROM listens l
                JOIN tracks t ON t.id=l.track_id GROUP BY t.album_id) p ON p.album_id=al.id
     WHERE al.cover IS NOT NULL AND al.cover_big IS NULL AND al.big_checked < ?
+      AND (al.cover_src IS NULL OR COALESCE(p.ms, 0) >= """ + str(BIG_COVER_MIN_MS) + """)
     ORDER BY COALESCE(p.ms, 0) DESC, al.id"""
 
 
@@ -627,9 +649,36 @@ def big_artist_picture(conn, row):
     return name
 
 
+def album_cover(conn, row):
+    """A cover from Deezer for an album that has none: the album with this exact artist
+    and title (an exact title first). There is no cover here to compare it with, so the
+    names are all it goes by. Saved at COVER size; file name, or None."""
+    urls = deezer_album_cover(row["artist"], row["title"])
+    small = _sized(urls[0], COVER) if urls else None
+    got = get_image(small, PICTURE_LIMIT) if small else None
+    if not got or got[1] != "jpg":
+        return None
+    name = f"album-{row['id']}.jpg"
+    _save_picture(name, got[0])
+    # Only if Windows didn't save a cover for it meanwhile (a song of it just played).
+    if not conn.execute("UPDATE albums SET cover=?, cover_src=? WHERE id=? AND cover IS NULL",
+                        (name, urls[0], row["id"])).rowcount:
+        (db.COVERS_DIR / name).unlink(missing_ok=True)
+        return None
+    return name
+
+
 def big_album_cover(conn, row):
-    """The album's cover at 1000x1000 from Deezer, only if it shows the same image as
-    the cover saved here (compared on a tiny colour grid). File name, or None."""
+    """The album's cover at 1000x1000 from Deezer. A cover that came from Deezer: its
+    own copy. One from Windows: only if Deezer's shows the same image (compared on a tiny
+    colour grid). File name, or None."""
+    if row["cover_src"]:
+        got = _get_big(_sized(row["cover_src"], BIG))
+        if not got:
+            return None
+        name = f"album-{row['id']}-xl.jpg"
+        _save_picture(name, got[0])
+        return name
     mine = row["cover_print"]
     if mine is None:
         try:
@@ -653,61 +702,92 @@ def big_album_cover(conn, row):
     return None
 
 
-def run_bigs(conn):
-    """Collector side, after the artist pictures: 1000x1000 copies, artists first, then
-    albums most-listened first. One request at a time in Deezer's queues."""
+def _next_cover(conn):
+    """One album without a cover: look for it on Deezer. False if none is waiting."""
+    row = conn.execute(_COVER_QUEUE_SQL + " LIMIT 1", (time.time() - PICTURE_RETRY,)).fetchone()
+    if row is None:
+        return False
+    name = album_cover(conn, row)
+    conn.execute("UPDATE albums SET cover_checked=? WHERE id=?", (int(time.time()), row["id"]))
+    conn.commit()
+    log.info("cover for %s - %s: %s", row["artist"], row["title"], name or "none found on Deezer")
+    return True
+
+
+def _next_artist(conn):
+    """One artist without a picture: look for one on Deezer. False if none is waiting."""
+    row = conn.execute(_PICTURE_QUEUE_SQL + " LIMIT 1", (time.time() - PICTURE_RETRY,)).fetchone()
+    if row is None:
+        return False
+    found = deezer_artist_picture(row["name"])
+    got, why = None, "none found"
+    if found and is_album_cover(conn, row["id"], *found):
+        why = "only an album cover"
+    elif found:
+        got = get_image(found[1], PICTURE_LIMIT)
+        if got and hashlib.md5(got[0]).hexdigest() in DEEZER_STAND_IN_MD5:
+            got, why = None, "only Deezer's stand-in"
+    name = None
+    if got:
+        data, ext = got
+        name = f"artist-{row['id']}.{ext}"
+        _save_picture(name, data)
+    conn.execute("UPDATE artists SET picture=?, picture_checked=? WHERE id=?",
+                 (name, int(time.time()), row["id"]))
+    conn.commit()
+    log.info("picture for %s: %s", row["name"], name or why)
+    return True
+
+
+def _next_big(conn):
+    """One 1000x1000 copy: artists first, then albums most-listened first. False if
+    none is waiting."""
     since = time.time() - BIG_RETRY
-    while True:
-        row = conn.execute(_BIG_ARTISTS_SQL + " LIMIT 1", (since,)).fetchone()
-        if row is None:
-            break
+    row = conn.execute(_BIG_ARTISTS_SQL + " LIMIT 1", (since,)).fetchone()
+    if row is not None:
         name = big_artist_picture(conn, row)
         conn.execute("UPDATE artists SET picture_big=?, big_checked=? WHERE id=?", (name, int(time.time()), row["id"]))
         conn.commit()
         log.info("big picture for %s: %s", row["name"], name or "Deezer's photo changed or none")
-    while True:
-        row = conn.execute(_BIG_ALBUMS_SQL + " LIMIT 1", (since,)).fetchone()
-        if row is None:
-            break
-        name = big_album_cover(conn, row)
-        conn.execute("UPDATE albums SET cover_big=?, big_checked=? WHERE id=?", (name, int(time.time()), row["id"]))
-        conn.commit()
-        log.info("big cover for %s - %s: %s", row["artist"], row["title"], name or "no matching cover on Deezer")
+        return True
+    row = conn.execute(_BIG_ALBUMS_SQL + " LIMIT 1", (since,)).fetchone()
+    if row is None:
+        return False
+    name = big_album_cover(conn, row)
+    conn.execute("UPDATE albums SET cover_big=?, big_checked=? WHERE id=?", (name, int(time.time()), row["id"]))
+    conn.commit()
+    log.info("big cover for %s - %s: %s", row["artist"], row["title"], name or "no matching cover on Deezer")
+    return True
 
 
 _pictures_lock = threading.Lock()
 
 
+# Each round: this many album covers (2 requests each) per artist picture (an artist's
+# picture is compared with their albums, so it costs several) and per 1000x1000 copy.
+# The three take turns, so none waits hours behind the others after a big import.
+COVERS_PER_ROUND = 4
+
+
 def run_pictures():
-    """Collector side: look up pictures for artists that have none, most-listened
-    first, one request at a time (Deezer's queue, then its image server's).
+    """Collector side: covers for albums that have none, pictures for artists that have
+    none (both most-listened first) and 1000x1000 copies, taking turns, one request at a
+    time (Deezer's queue, then its image server's).
     A refusal or network error ends the run; the collector tries again later."""
     if not _pictures_lock.acquire(blocking=False):
         return
     conn = db.connect()
     try:
         while True:
-            row = conn.execute(_PICTURE_QUEUE_SQL + " LIMIT 1", (time.time() - PICTURE_RETRY,)).fetchone()
-            if row is None:
+            did = False
+            for _ in range(COVERS_PER_ROUND):
+                if not _next_cover(conn):
+                    break
+                did = True
+            did = _next_artist(conn) | did
+            did = _next_big(conn) | did
+            if not did:
                 break
-            found = deezer_artist_picture(row["name"])
-            got, why = None, "none found"
-            if found and is_album_cover(conn, row["id"], *found):
-                why = "only an album cover"
-            elif found:
-                got = get_image(found[1], PICTURE_LIMIT)
-                if got and hashlib.md5(got[0]).hexdigest() in DEEZER_STAND_IN_MD5:
-                    got, why = None, "only Deezer's stand-in"
-            name = None
-            if got:
-                data, ext = got
-                name = f"artist-{row['id']}.{ext}"
-                _save_picture(name, data)
-            conn.execute("UPDATE artists SET picture=?, picture_checked=? WHERE id=?",
-                         (name, int(time.time()), row["id"]))
-            conn.commit()
-            log.info("picture for %s: %s", row["name"], name or why)
-        run_bigs(conn)
     except LookupError_ as e:
         log.warning("picture lookups stopped, will retry later: %s", e)
     except Exception:  # never take the collector down

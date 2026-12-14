@@ -59,11 +59,18 @@ second) and saves the picture. Where Deezer has no photo (or only one of the art
 album covers), the artist shows the cover of the album of theirs you've listened to most,
 and Deezer is asked again after 30 days.
 
+**Album covers** come from Spotify through Windows, but only for songs played while the
+collector runs, so albums from an imported Spotify history have none at first. The
+collector finds those on Deezer (most-listened first, by exact artist and album title)
+and saves a 300x300 copy, about 20 KB each. Album covers, artist pictures and the large
+copies below take turns, so after a big import none of them waits hours for the others.
+
 **Sharp pictures in the details.** Windows saves album covers at 300x300, so the collector
 also fetches 1000x1000 copies from Deezer, in the same queue: the artist photos, and each
 album's cover, kept only if it shows the very same image as the one from Spotify (a wrong
-edition's cover is never used). Albums Deezer doesn't have keep their 300x300 cover, and
-are never stretched past it.
+edition's cover is never used). Covers found on Deezer get their 1000x1000 copy once you've
+listened to the album for an hour (to keep the covers folder small). The rest keep their
+300x300 cover, and are never stretched past it.
 
 Click any song, album, artist or genre for its details, and any picture there to see it at full size. Artists and genres list their albums and
 songs ranked by time (Songs only, when none of the songs has album info); an album lists its songs.

@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS albums (
     tags_checked INTEGER NOT NULL DEFAULT 0,     -- album-level tags fetched (fallback cache)
     cover_big    TEXT,                           -- the same cover at 1000x1000 from Deezer, for the details
     big_checked  INTEGER NOT NULL DEFAULT 0,     -- unix time cover_big was last looked for
+    cover_src    TEXT,                           -- Deezer's address of the cover, when it came from Deezer
+    cover_checked INTEGER NOT NULL DEFAULT 0,    -- unix time Deezer was last asked for a missing cover
     UNIQUE (artist_id, title_key)
 );
 CREATE TABLE IF NOT EXISTS tracks (
@@ -155,6 +157,10 @@ def init_schema(conn):
         conn.execute("ALTER TABLE albums ADD COLUMN cover_big TEXT")
     if "big_checked" not in album_cols:
         conn.execute("ALTER TABLE albums ADD COLUMN big_checked INTEGER NOT NULL DEFAULT 0")
+    if "cover_src" not in album_cols:
+        conn.execute("ALTER TABLE albums ADD COLUMN cover_src TEXT")
+    if "cover_checked" not in album_cols:
+        conn.execute("ALTER TABLE albums ADD COLUMN cover_checked INTEGER NOT NULL DEFAULT 0")
     artist_cols = {r[1] for r in conn.execute("PRAGMA table_info(artists)")}
     if "picture" not in artist_cols:
         conn.execute("ALTER TABLE artists ADD COLUMN picture TEXT")
