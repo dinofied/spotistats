@@ -2,8 +2,10 @@
 
 Reads the track Spotify reports to Windows (the media overlay info), adds up
 the time it is actually playing, and writes one row per listen to SQLite.
-A second, background thread asks the genre services about new songs and saves
-their raw answers (enrich.run_fetch); the app turns them into genres when it opens.
+Background threads ask the genre services about new songs and save their raw
+answers: Apple and Deezer first (enrich.run_fetch), MusicBrainz in its own thread
+(enrich.run_musicbrainz), since it can be busy for hours. The app turns the
+answers into genres when it opens.
 Run with pythonw so there is no console window.
 
 Design for lightness:
@@ -270,6 +272,32 @@ class LookupWorker(threading.Thread):
                 time.sleep(LOOKUP_DELAY_SECONDS)
 
 
+class MusicBrainzWorker(LookupWorker):
+    """Asks MusicBrainz about songs that have Apple's or Deezer's genres for now,
+    most-listened first. Its own thread, so MusicBrainz's long waits when it is busy
+    hold back neither new songs' genres nor pictures."""
+
+    def __init__(self):
+        threading.Thread.__init__(self, name="musicbrainz", daemon=True)
+        self.wake = threading.Event()
+
+    def run(self):
+        import enrich
+        time.sleep(LOOKUP_DELAY_SECONDS)
+        while True:
+            try:
+                with closing(db.connect()) as c:
+                    waiting = enrich.musicbrainz_count(c)
+                if waiting:
+                    log.info("asking MusicBrainz about %d song(s)", waiting)
+                    enrich.run_musicbrainz()
+            except Exception:
+                log.exception("MusicBrainz pass failed")
+            if self.wake.wait(LOOKUP_CHECK_SECONDS):
+                self.wake.clear()
+                time.sleep(LOOKUP_DELAY_SECONDS)
+
+
 class PictureWorker(LookupWorker):
     """Looks up album covers and artist pictures (Deezer), most-listened first. Its own
     thread, so a long wait on a genre service doesn't hold pictures back."""
@@ -375,12 +403,14 @@ async def run():
     merged = db.merge_split_listens(conn)  # older listens a pause split in two
     if merged:
         log.info("joined %d listen(s) that a pause had split", merged)
-    worker, pictures = LookupWorker(), PictureWorker()
+    worker, musicbrainz, pictures = LookupWorker(), MusicBrainzWorker(), PictureWorker()
     worker.start()
+    musicbrainz.start()
     pictures.start()
 
     def new_listen():
         worker.nudge()
+        musicbrainz.nudge()  # the quick pass may have queued a song for it
         pictures.nudge()  # maybe a new artist
     tracker = Tracker(conn, cfg, on_new_listen=new_listen)
     mgr = await _ask(Manager.request_async())

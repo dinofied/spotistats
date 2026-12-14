@@ -12,7 +12,7 @@ Archive layout (format "spotistats-export", version 1):
                       "albums":  [{"artist": <artist index>, "title", "cover": "covers/0.png" | null,
                                    "tags_checked", "tags"}],
                       "tracks":  [{"artist": <artist index>, "album": <album index> | null, "title",
-                                   "credit", "processed", "tag_source", "tags"}],
+                                   "credit", "processed", "tag_source", "mb_wait", "tags"}],
                       "listens": [[<track index>, started_at, ms_listened, source], ...]
                     }
     covers/<n>.png|jpg
@@ -83,11 +83,12 @@ def export_archive(path, conn=None):
             albums.append({"artist": a_idx[r["artist_id"]], "title": r["title"], "cover": cover,
                            "tags_checked": bool(r["tags_checked"]),
                            "tags": _tags(conn, "album_tags", "album_id", r["id"])})
-        for r in conn.execute("SELECT id, artist_id, album_id, title, artist_credit, processed, tag_source FROM tracks ORDER BY id"):
+        for r in conn.execute("SELECT id, artist_id, album_id, title, artist_credit, processed, tag_source, mb_wait FROM tracks ORDER BY id"):
             t_idx[r["id"]] = len(tracks)
             tracks.append({"artist": a_idx[r["artist_id"]], "album": al_idx.get(r["album_id"]),
                            "title": r["title"], "credit": r["artist_credit"],
                            "processed": r["processed"] == 1, "tag_source": r["tag_source"],
+                           "mb_wait": bool(r["mb_wait"]),
                            "tags": _tags(conn, "track_tags", "track_id", r["id"])})
             if len(tracks) % 500 == 0:
                 _progress("Reading songs", len(tracks), len(tracks))
@@ -215,7 +216,8 @@ def import_archive(source, conn=None):
             track_ids.append(tid)
             if t.get("processed") and not processed:
                 _set_tags(conn, "track_tags", "track_id", tid, t.get("tags", []))
-                conn.execute("UPDATE tracks SET processed=1, tag_source=? WHERE id=?", (t.get("tag_source"), tid))
+                conn.execute("UPDATE tracks SET processed=1, tag_source=?, mb_wait=? WHERE id=?",
+                             (t.get("tag_source"), 1 if t.get("mb_wait") else 0, tid))
                 res["tags_added"] += 1
             if n % 200 == 0:
                 _progress("Songs", n, len(data["tracks"]))

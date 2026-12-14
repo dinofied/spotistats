@@ -8,6 +8,8 @@ For every unprocessed song, the first source that finds something wins:
   5. MusicBrainz, the artist        - cached per artist
   6. otherwise the song is marked processed with no genres ("Untagged").
 Apple and Deezer need no key; they cover small artists MusicBrainz doesn't know.
+They are also asked first: a new song shows their genre within minutes, and
+switches to MusicBrainz's when that answers, which can take days (see "run").
 
 Artist pictures come from Deezer too (run_pictures), most-listened artists first.
 
@@ -154,11 +156,12 @@ DEEZER_LIMIT = RateLimiter("deezer", 1.0)   # Deezer allows 50 per 5 s; we send 
 PICTURE_LIMIT = RateLimiter("deezer-images", 1.0)  # Deezer's image server: 1 picture per second
 
 
-def blocked_left():
-    """Seconds until the longest wait after a refusal ends (0 = no service is blocked)."""
+def blocked_left(services=None):
+    """Seconds until the longest wait after a refusal ends (0 = no service is blocked).
+    `services` limits it to those queues' names."""
     now = time.time()
-    waits = [float(e.get("next", 0)) - now for e in _read_rates().values()
-             if isinstance(e, dict) and e.get("blocked")]
+    waits = [float(e.get("next", 0)) - now for name, e in _read_rates().items()
+             if isinstance(e, dict) and e.get("blocked") and (services is None or name in services)]
     return max([0.0, *waits])
 
 
@@ -837,11 +840,25 @@ def clean(src, cfg, exclude=()):
 #          genres, fills the album/artist caches, marks the song 1 (done).
 # The fetch side only checks whether an answer has a usable genre, to know when
 # to stop asking further services; it never writes genres.
+#
+# MusicBrainz is slow (1 request per 2 s, 2-6 per song) and often too busy to
+# answer for hours, so a new song is asked in two passes, each in its own thread:
+#   quick (run_fetch):       Apple, then Deezer. The song gets their genre right
+#                            away and is marked mb_wait=1.
+#   MusicBrainz (run_musicbrainz): the whole chain again for mb_wait songs, most
+#                            listened first. Only MusicBrainz is asked (Apple's and
+#                            Deezer's answers are kept), and the song's genres
+#                            become what the full chain gives: the same result as
+#                            if MusicBrainz had answered first.
 
 QUEUED, DONE, FETCHED = 0, 1, 2
 CHAIN = ("track", "album", "apple", "deezer", "artist")  # tried in this order
+MUSICBRAINZ = {"track", "album", "artist"}               # the links MusicBrainz answers
+QUICK = {"apple", "deezer"}
 
-_run_lock = threading.Lock()
+_run_lock = threading.Lock()  # the quick pass (and processing, in the app)
+_mb_lock = threading.Lock()   # the MusicBrainz pass
+QUEUE_REREAD = 60             # seconds between re-reads of a queue, so songs heard meanwhile join it
 
 
 def _store(conn, table, owner_col, owner_id, tags):
@@ -875,11 +892,21 @@ def _save_raw(conn, owner, owner_id, source, data):
     conn.commit()
 
 
-_PENDING_SQL = """SELECT t.id, t.title, t.album_id, t.artist_id, a.name AS artist, al.title AS album,
+_PENDING_SQL = """SELECT t.id, t.title, t.album_id, t.artist_id, t.mb_wait, a.name AS artist, al.title AS album,
                          al.tags_checked AS album_checked, a.tags_checked AS artist_checked
                   FROM tracks t JOIN artists a ON a.id=t.artist_id
                   LEFT JOIN albums al ON al.id=t.album_id
                   WHERE t.processed=? ORDER BY t.id"""
+_ONE_SQL = _PENDING_SQL.replace("WHERE t.processed=? ORDER BY t.id", "WHERE t.id=?")
+
+# The lookup queues, most-listened songs first.
+_BY_LISTENING = """SELECT t.id FROM tracks t
+                   LEFT JOIN (SELECT track_id, SUM(ms_listened) AS ms FROM listens GROUP BY track_id) p
+                          ON p.track_id=t.id
+                   WHERE {} ORDER BY COALESCE(p.ms, 0) DESC, t.id"""
+_QUICK_QUEUE = _BY_LISTENING.format(f"t.processed={QUEUED}")
+# A song back in the quick queue (processed=0) is the quick pass's until it is done there.
+_MB_QUEUE = _BY_LISTENING.format(f"t.mb_wait=1 AND t.processed<>{QUEUED}")
 
 
 def _step(conn, cfg, t, source, fetch):
@@ -912,17 +939,35 @@ def _step(conn, cfg, t, source, fetch):
     return owner, oid, raw, exclude, None
 
 
-def fetch_track(conn, cfg, t):
-    """Collector side: ask the services in order until one has a usable genre,
-    saving each answer. Then the song waits for the app to process it."""
+def fetch_track(conn, cfg, t, ask=frozenset(CHAIN)):
+    """Collector side: walk the chain, asking only the services in `ask` for answers
+    not saved yet, until a link has a usable genre. Returns True when the chain is
+    settled (no earlier link is still unasked), False when MusicBrainz is still to ask."""
+    unasked = False
     for source in CHAIN:
-        step = _step(conn, cfg, t, source, fetch=True)
+        step = _step(conn, cfg, t, source, fetch=source in ask)
         if step is None:
             continue
         _, _, raw, exclude, cached = step
+        if cached is None and raw is None:  # a service not asked in this pass
+            unasked = True
+            continue
         if cached or (raw and clean(raw, cfg, exclude=exclude)):
             break
-    conn.execute("UPDATE tracks SET processed=? WHERE id=? AND processed=?", (FETCHED, t["id"], QUEUED))
+    return not unasked
+
+
+def _quick_track(conn, cfg, t):
+    settled = fetch_track(conn, cfg, t, QUICK)
+    conn.execute("UPDATE tracks SET processed=?, mb_wait=? WHERE id=? AND processed=?",
+                 (FETCHED, 0 if settled else 1, t["id"], QUEUED))
+    conn.commit()
+
+
+def _musicbrainz_track(conn, cfg, t):
+    fetch_track(conn, cfg, t)  # Apple's and Deezer's answers are saved, so only MusicBrainz is asked
+    conn.execute("UPDATE tracks SET processed=?, mb_wait=0 WHERE id=? AND mb_wait=1 AND processed<>?",
+                 (FETCHED, t["id"], QUEUED))
     conn.commit()
 
 
@@ -938,8 +983,12 @@ def _finish_owner(conn, cfg, owner, oid, raw, exclude):
 
 def process_track(conn, cfg, t):
     """App side: the first source in the chain with genres wins. Returns
-    (source, tags), or None if an answer is missing (the collector isn't done)."""
-    tags, source = [], "none"
+    (source, tags), or None if an answer is missing (the collector isn't done).
+
+    For a song still waiting for MusicBrainz (mb_wait), MusicBrainz's missing
+    answers are skipped: it gets Apple's or Deezer's genres for now, and its saved
+    answers are kept for when MusicBrainz's arrive."""
+    tags, source, unasked = [], "none", False
     for src in CHAIN:
         step = _step(conn, cfg, t, src, fetch=False)
         if step is None:
@@ -947,6 +996,9 @@ def process_track(conn, cfg, t):
         owner, oid, raw, exclude, cached = step
         if cached is not None:
             found = cached
+        elif raw is None and t["mb_wait"] and src in MUSICBRAINZ:
+            unasked = True
+            continue
         elif raw is None:
             # Not fetched: either the collector stopped at an earlier answer that
             # settings now filter out, or it isn't finished. Send it back to the queue.
@@ -962,8 +1014,14 @@ def process_track(conn, cfg, t):
             break
     conn.execute("DELETE FROM track_tags WHERE track_id=?", (t["id"],))
     _store(conn, "track_tags", "track_id", t["id"], tags)
-    conn.execute("DELETE FROM fetched WHERE owner='track' AND owner_id=?", (t["id"],))
-    conn.execute("UPDATE tracks SET processed=?, tag_source=? WHERE id=?", (DONE, source, t["id"]))
+    if unasked:
+        # Only if the collector didn't finish MusicBrainz meanwhile (then this song is
+        # FETCHED with mb_wait=0, and the next pass gives its final genres).
+        conn.execute("UPDATE tracks SET processed=?, tag_source=? WHERE id=? AND processed=? AND mb_wait=1",
+                     (DONE, source, t["id"], FETCHED))
+    else:
+        conn.execute("DELETE FROM fetched WHERE owner='track' AND owner_id=?", (t["id"],))
+        conn.execute("UPDATE tracks SET processed=?, tag_source=?, mb_wait=0 WHERE id=?", (DONE, source, t["id"]))
     conn.commit()
     return source, tags
 
@@ -978,53 +1036,70 @@ def process_fetched():
             n = 0
             for t in conn.execute(_PENDING_SQL, (FETCHED,)).fetchall():
                 # album/artist flags may have changed while processing earlier songs
-                t = conn.execute(_PENDING_SQL.replace("WHERE t.processed=?", "WHERE t.id=?"), (t["id"],)).fetchone()
+                t = conn.execute(_ONE_SQL, (t["id"],)).fetchone()
+                if t is None:
+                    continue
                 done = process_track(conn, cfg, t)
                 if done:
                     n += 1
-                    log.info("%s - %s -> %s %s", t["artist"], t["title"], done[0], [x for x, _ in done[1]])
+                    log.info("%s - %s -> %s %s%s", t["artist"], t["title"], done[0], [x for x, _ in done[1]],
+                             " (for now; MusicBrainz still to ask)" if t["mb_wait"] else "")
             return n
         finally:
             conn.close()
 
 
-def run_fetch():
-    """Collector side: fetch answers for every queued song, one request at a time.
+def _run_queue(lock, queue_sql, handle, what):
+    """Works through one lookup queue, one song at a time, most listened first.
 
     When a service refuses, the song goes back in line and that service waits
     (30 minutes, or a few if it is just busy; the thread sleeps until then). Other errors (network down)
     end the run; the collector tries again later. Everything needed to resume is
     on disk, so a shutdown mid-run loses nothing.
     """
-    if not _run_lock.acquire(blocking=False):
+    if not lock.acquire(blocking=False):
         return
     conn = db.connect()
     try:
         cfg = db.load_config()
-        one = _PENDING_SQL.replace("WHERE t.processed=?", "WHERE t.id=?")
-        requeued = []  # refused songs, tried again after the rest
+        requeued = set()  # refused songs, tried again after the rest
+        queue, read_at = [], 0.0
         while True:
-            # Re-read the queue each time, so songs heard meanwhile join it.
-            queue = [r["id"] for r in conn.execute(_PENDING_SQL, (QUEUED,)).fetchall()]
-            if not queue:
-                break
-            fresh = [i for i in queue if i not in requeued]
-            if not fresh:
-                requeued.clear()  # everything left was refused once: start another round
-                fresh = queue
-            t = conn.execute(one, (fresh[0],)).fetchone()
+            if not queue or time.monotonic() - read_at > QUEUE_REREAD:
+                # Re-read now and then, so songs heard meanwhile join in their place.
+                queue = [r["id"] for r in conn.execute(queue_sql).fetchall()]
+                read_at = time.monotonic()
+                if not queue:
+                    break
+                if all(i in requeued for i in queue):
+                    requeued.clear()  # everything left was refused once: start another round
+                queue = [i for i in queue if i not in requeued]
+            t = conn.execute(_ONE_SQL, (queue.pop(0),)).fetchone()
+            if t is None:
+                continue
             try:
-                fetch_track(conn, cfg, t)
+                handle(conn, cfg, t)
             except RateLimited as e:
-                requeued.append(t["id"])
-                log.info("%s; '%s - %s' back in the queue", e, t["artist"], t["title"])
+                requeued.add(t["id"])
+                log.info("%s; '%s - %s' back in the %s queue", e, t["artist"], t["title"], what)
     except LookupError_ as e:
-        log.warning("fetching stopped, will retry later: %s", e)
+        log.warning("%s lookups stopped, will retry later: %s", what, e)
     except Exception:  # never take the collector down
-        log.exception("fetch failed")
+        log.exception("%s lookups failed", what)
     finally:
         conn.close()
-        _run_lock.release()
+        lock.release()
+
+
+def run_fetch():
+    """Collector side, quick pass: Apple's and Deezer's answers for every queued song."""
+    _run_queue(_run_lock, _QUICK_QUEUE, _quick_track, "genre")
+
+
+def run_musicbrainz():
+    """Collector side, second pass: MusicBrainz's answers for songs that have Apple's
+    or Deezer's genres for now. Its own thread, since MusicBrainz can be busy for hours."""
+    _run_queue(_mb_lock, _MB_QUEUE, _musicbrainz_track, "MusicBrainz")
 
 
 def queued_count(conn):
@@ -1037,16 +1112,21 @@ def fetched_count(conn):
     return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=?", (FETCHED,)).fetchone()[0]
 
 
+def musicbrainz_count(conn):
+    """Songs with Apple's or Deezer's genres for now, waiting for MusicBrainz."""
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE mb_wait=1 AND processed<>?", (QUEUED,)).fetchone()[0]
+
+
 def untagged_count(conn):
-    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=1 AND tag_source='none'").fetchone()[0]
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=1 AND tag_source='none' AND mb_wait=0").fetchone()[0]
 
 
 def requeue_untagged(conn):
     """Queue songs that found no genres for another lookup (e.g. after new
     sources were added). Albums and artists that found nothing are re-checked too, since
     they are the fallbacks; their old answers are dropped so they are asked again.
-    Songs that have genres are left alone. Returns the count."""
-    n = conn.execute("UPDATE tracks SET processed=0 WHERE processed=1 AND tag_source='none'").rowcount
+    Songs that have genres, or still wait for MusicBrainz, are left alone. Returns the count."""
+    n = conn.execute("UPDATE tracks SET processed=0 WHERE processed=1 AND tag_source='none' AND mb_wait=0").rowcount
     conn.execute("UPDATE albums SET tags_checked=0 WHERE tags_checked=1 "
                  "AND id NOT IN (SELECT album_id FROM album_tags)")
     conn.execute("UPDATE artists SET tags_checked=0 WHERE tags_checked=1 "
@@ -1063,4 +1143,5 @@ if __name__ == "__main__":
     with db.connect() as c:
         db.init_schema(c)
     run_fetch()
+    run_musicbrainz()
     print("processed:", process_fetched())

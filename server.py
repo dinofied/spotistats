@@ -179,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 c = conn()
                 queued, fetched = enrich.queued_count(c), enrich.fetched_count(c)
-                left = enrich.blocked_left()
+                left = enrich.blocked_left(("apple", "deezer"))  # MusicBrainz's waits don't hold new songs back
                 return self.send_json({"job": portable.JOB, "pending": queued + fetched, "fetched": fetched,
                                        "paused_min": int(left // 60) + 1 if left else 0})
             m = re.fullmatch(r"/api/artist/(\d+)", path)

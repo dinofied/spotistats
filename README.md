@@ -53,6 +53,13 @@ No accounts or keys needed. For each new song the first source that finds someth
 
 Apple and Deezer cover small artists MusicBrainz doesn't know.
 
+MusicBrainz is slow (one request every 2 seconds, a few per song) and is often too busy
+to answer for hours, so Apple and Deezer are asked first: a new song gets their genre
+within minutes. MusicBrainz is asked in its own queue, most-listened songs first, and when
+it answers the song switches to whatever the order above gives, exactly as if MusicBrainz
+had answered first. The Genres page says how many songs still have Apple's or Deezer's
+genre for now.
+
 **Artist pictures** come from Deezer too. Windows only gets the album cover from Spotify,
 so the collector looks each artist up on Deezer once (most-listened first, 1 request a
 second) and saves the picture. Where Deezer has no photo (or only one of the artist's

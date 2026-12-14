@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
     processed     INTEGER NOT NULL DEFAULT 0,    -- 0 queued, 2 answers fetched, 1 genres done
     tag_source    TEXT,                          -- track | album | apple | deezer | artist | none
+    mb_wait       INTEGER NOT NULL DEFAULT 0,    -- 1: genres from Apple/Deezer for now, MusicBrainz still to ask
     duration_ms   INTEGER,                       -- song length as Spotify reports it (if seen)
     UNIQUE (artist_id, title_key)
 );
@@ -148,8 +149,12 @@ def connect():
 def init_schema(conn):
     conn.executescript(SCHEMA)
     # columns added later, for databases made before them
-    if "duration_ms" not in {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}:
+    track_cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
+    if "duration_ms" not in track_cols:
         conn.execute("ALTER TABLE tracks ADD COLUMN duration_ms INTEGER")
+    if "mb_wait" not in track_cols:
+        conn.execute("ALTER TABLE tracks ADD COLUMN mb_wait INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS tracks_mb_wait ON tracks (mb_wait) WHERE mb_wait=1")
     album_cols = {r[1] for r in conn.execute("PRAGMA table_info(albums)")}
     if "cover_print" not in album_cols:
         conn.execute("ALTER TABLE albums ADD COLUMN cover_print TEXT")
