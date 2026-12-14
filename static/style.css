@@ -444,11 +444,10 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .detail-body .art.round { border-radius: 50%; }
 .detail-body .art.pic { width: var(--pic, 220px); font-size: calc(var(--pic, 220px) * .29); }  /* --pic: set by fitDetailList */
 .detail-tabs { margin-top: 14px; flex: none; }
-.detail-body .art:has(img) { cursor: zoom-in; }
 
 /* A cover shown large over the page (click a picture in the details). */
 .lightbox {
-  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; cursor: zoom-out;
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
   background: color-mix(in srgb, var(--bg) 45%, transparent); backdrop-filter: blur(16px) saturate(1.15);
   opacity: 0; transition: opacity .22s ease;
 }
