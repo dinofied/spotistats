@@ -117,18 +117,19 @@ function initials(text) {
     .map((w) => w[0]).join("").toUpperCase() || "♪";
 }
 
-/** Album art for songs, a 2x2 mosaic for genres. Artists: their photo round (initials
- *  too); an album cover shown for an artist with no photo stays square, like covers do. */
+/** Album art for songs, a 2x2 mosaic for genres, the photo (or an album cover) for
+ *  artists; all square with the same corners, initials when there is no picture. */
 function art(item, kind) {
   const covers = item.covers || [];
-  const round = kind === "artists" && !(covers[0] || "").startsWith("album-") ? " round" : "";
   if (kind === "genres" && covers.length > 1) {
     const four = [0, 1, 2, 3].map((i) => covers[i % covers.length]);
     return `<div class="art mosaic">${four.map((c) => `<img src="/covers/${esc(c)}" alt="" loading="lazy">`).join("")}</div>`;
   }
-  if (covers.length) return `<div class="art${round}"><img src="/covers/${esc(covers[0])}" alt="" loading="lazy"></div>`;
+  // data-full: the 1000x1000 copy, shown when the picture is clicked (rows show the light one)
+  const full = item.big ? ` data-full="${esc(item.big)}"` : "";
+  if (covers.length) return `<div class="art"${full}><img src="/covers/${esc(covers[0])}" alt="" loading="lazy"></div>`;
   const h = hue(item.name);
-  return `<div class="art placeholder${round}" style="background:linear-gradient(135deg,hsl(${h} 32% 46%),hsl(${(h + 40) % 360} 38% 34%))">${esc(initials(item.name))}</div>`;
+  return `<div class="art placeholder" style="background:linear-gradient(135deg,hsl(${h} 32% 46%),hsl(${(h + 40) % 360} 38% 34%))">${esc(initials(item.name))}</div>`;
 }
 
 /** Makes a row open the song, artist or genre detail panel (click, or Enter when focused). */
@@ -699,7 +700,7 @@ const songLength = (ms) => {
  *  decides where the list ends up. */
 const VIEW_W = 880, VIEW_PAD = 36, COMPACT_PAD = 16;  // .view: max-width, padding (border-box)
 const COMPACT_W = 600;   // style.css: @container page (max-width: 600px)
-const LIST_W = VIEW_W - 2 * VIEW_PAD, LIST_MIN = 660, CARD_W = 400, CARD_MIN = 230;
+const LIST_W = VIEW_W - 2 * VIEW_PAD, LIST_MIN = 660, CARD_W = 500, CARD_MIN = 230;  // CARD_W: room for song titles
 const mainEl = $("main"), topbarEl = $(".topbar");
 let lastMainW = 0;
 const detailVars = {};
@@ -790,10 +791,10 @@ function detailListHtml(d, tab, kind) {
 // makes room for (shrinking only as much as needed for those, never more). Its full size
 // is set per picture by sizePicture().
 const PIC_SMALL = 130, LIST_ROWS = 5, PIC_NO_IMAGE = 300;
-// Every details picture (song, artist, genre) is shown at one size: the largest that
-// stretches none of them, i.e. the album covers' own 300 px (Windows saves them at
-// 300x300; artist photos are 500, genre mosaics 2x300, so those are only scaled down).
-const PIC_SIZE = 300;
+// Every details picture (song, artist, genre) is shown at one size. The details use the
+// 1000x1000 copies from Deezer, so 360 px is sharp; a picture that only has a smaller
+// copy (an album Deezer doesn't have: Windows' 300x300) is never stretched past it.
+const PIC_SIZE = 360;
 
 /** A picture's own resolution in px: a cover's or photo's width, a genre mosaic's two
  *  tiles side by side; null while still loading, PIC_NO_IMAGE for initials. */
@@ -944,11 +945,17 @@ lightbox.hidden = true;
 lightbox.setAttribute("role", "dialog");
 lightbox.setAttribute("aria-label", "Cover");
 document.body.append(lightbox);
-function openLightbox(art) {
+/** Shows the picture at its full resolution (the 1000x1000 copy where there is one),
+ *  only made smaller if the window can't fit it. */
+async function openLightbox(art) {
   const big = art.cloneNode(true);
   big.className = art.className.replace(/\bpic\b/, "").trim();
-  big.style.width = `min(80vmin, ${sharpMax(art, 640)}px)`;  // large, but never past its own pixels
-  big.querySelectorAll("img").forEach((i) => { i.removeAttribute("loading"); i.classList.add("loaded"); });
+  big.removeAttribute("style");
+  if (art.dataset.full) big.querySelector("img").src = `/covers/${art.dataset.full}`;
+  const imgs = [...big.querySelectorAll("img")];
+  imgs.forEach((i) => { i.removeAttribute("loading"); i.classList.add("loaded"); });
+  await Promise.race([Promise.all(imgs.map((i) => i.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 600))]);
+  big.style.width = `min(90vmin, ${sharpMax(big, 4000)}px)`;  // its own pixels, at most 90% of the window
   lightbox.replaceChildren(big);
   lightbox.hidden = false;
   void lightbox.offsetWidth;

@@ -89,6 +89,12 @@ _ARTIST_PIC = """COALESCE({ar}.picture, (
     SELECT al.cover FROM listens l JOIN tracks t ON t.id=l.track_id JOIN albums al ON al.id=t.album_id
     WHERE t.artist_id={ar}.id AND al.cover IS NOT NULL
     GROUP BY al.id ORDER BY SUM(l.ms_listened) DESC, al.id LIMIT 1))"""
+# The same for the details: the 1000x1000 copies where there are (lists keep the light ones).
+_ARTIST_PIC_BIG = """COALESCE({ar}.picture_big, {ar}.picture, (
+    SELECT COALESCE(al.cover_big, al.cover) FROM listens l JOIN tracks t ON t.id=l.track_id
+    JOIN albums al ON al.id=t.album_id
+    WHERE t.artist_id={ar}.id AND al.cover IS NOT NULL
+    GROUP BY al.id ORDER BY SUM(l.ms_listened) DESC, al.id LIMIT 1))"""
 
 
 def top_artists(conn, a, b, limit=50, offset=0, sort="time"):
@@ -171,7 +177,7 @@ def track_detail(conn, track_id, a, b):
     """One song for the detail panel: what it is, its length, and its plays and
     listening time in the range. None if there is no such song."""
     row = conn.execute(
-        """SELECT t.id, t.title AS name, t.artist_credit AS artist, al.title AS album, al.cover,
+        """SELECT t.id, t.title AS name, t.artist_credit AS artist, al.title AS album, al.cover, al.cover_big,
                   t.duration_ms,
                   (SELECT COUNT(*) FROM listens l
                     WHERE l.track_id=t.id AND l.started_at>=? AND l.started_at<?) AS plays,
@@ -183,17 +189,20 @@ def track_detail(conn, track_id, a, b):
     if row is None:
         return None
     d = dict(row)
-    d["covers"] = [d.pop("cover")] if row["cover"] else []
+    cover, big = d.pop("cover"), d.pop("cover_big")
+    d["covers"] = [big or cover] if cover else []  # the 1000x1000 copy, if there is one
     return d
 
 
 def _with_covers(rows):
-    """Rows as dicts, each song's album cover moved into a covers list (as the lists have)."""
+    """Rows as dicts: each one's cover moved into a covers list (as the lists have), and
+    its 1000x1000 copy, if any, as big (for the large view)."""
     out = []
     for r in rows:
         d = dict(r)
-        cover = d.pop("cover")
+        cover, big = d.pop("cover"), d.pop("cover_big")
         d["covers"] = [cover] if cover else []
+        d["big"] = big if cover else None
         out.append(d)
     return out
 
@@ -201,24 +210,20 @@ def _with_covers(rows):
 def artist_detail(conn, artist_id, a, b):
     """One artist for the detail panel: picture, plays and time in the range, and
     their albums and songs in the range, each ranked by time. None if no such artist."""
-    ar = conn.execute(f"SELECT id, name, {_ARTIST_PIC.format(ar='artists')} AS picture FROM artists WHERE id=?",
+    ar = conn.execute(f"SELECT id, name, {_ARTIST_PIC_BIG.format(ar='artists')} AS picture FROM artists WHERE id=?",
                       (artist_id,)).fetchone()
     if ar is None:
         return None
     songs = _with_covers(conn.execute(
-        """SELECT t.id, t.title AS name, al.title AS album, al.cover, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+        """SELECT t.id, t.title AS name, al.title AS album, al.cover, al.cover_big, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
            FROM listens l JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
            WHERE t.artist_id=? AND l.started_at>=? AND l.started_at<?
            GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (artist_id, a, b)))
-    albums = []
-    for r in conn.execute(
-        """SELECT al.id, al.title AS name, al.cover, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+    albums = _with_covers(conn.execute(
+        """SELECT al.id, al.title AS name, al.cover, al.cover_big, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
            FROM listens l JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
            WHERE t.artist_id=? AND l.started_at>=? AND l.started_at<?
-           GROUP BY al.id ORDER BY ms DESC, plays DESC, al.title""", (artist_id, a, b)):
-        d = dict(r)
-        d["covers"] = [d.pop("cover")] if r["cover"] else []
-        albums.append(d)
+           GROUP BY al.id ORDER BY ms DESC, plays DESC, al.title""", (artist_id, a, b)))
     return {"id": ar["id"], "name": ar["name"], "covers": [ar["picture"]] if ar["picture"] else [],
             "ms": sum(s["ms"] for s in songs), "plays": sum(s["plays"] for s in songs),
             "albums": albums, "songs": songs}
@@ -232,24 +237,20 @@ def genre_detail(conn, tag_id, a, b):
     if g is None:
         return None
     songs = _with_covers(conn.execute(
-        """SELECT t.id, t.title AS name, t.artist_credit AS artist, al.title AS album, al.cover,
+        """SELECT t.id, t.title AS name, t.artist_credit AS artist, al.title AS album, al.cover, al.cover_big,
                   SUM(l.ms_listened) AS ms, COUNT(*) AS plays
            FROM listens l JOIN track_tags tt ON tt.track_id=l.track_id AND tt.tag_id=?
            JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
            WHERE l.started_at>=? AND l.started_at<?
            GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (tag_id, a, b)))
-    albums = []
-    for r in conn.execute(
-        """SELECT al.id, al.title AS name, ar.name AS artist, al.cover, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+    albums = _with_covers(conn.execute(
+        """SELECT al.id, al.title AS name, ar.name AS artist, al.cover, al.cover_big, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
            FROM listens l JOIN track_tags tt ON tt.track_id=l.track_id AND tt.tag_id=?
            JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
            LEFT JOIN artists ar ON ar.id=al.artist_id
            WHERE l.started_at>=? AND l.started_at<?
-           GROUP BY al.id ORDER BY ms DESC, plays DESC, al.title""", (tag_id, a, b)):
-        d = dict(r)
-        d["covers"] = [d.pop("cover")] if r["cover"] else []
-        albums.append(d)
-    covers = [al["covers"][0] for al in albums if al["covers"]][:4]
+           GROUP BY al.id ORDER BY ms DESC, plays DESC, al.title""", (tag_id, a, b)))
+    covers = [al["big"] or al["covers"][0] for al in albums if al["covers"]][:4]  # 1000x1000 copies where there are
     return {"id": g["id"], "name": g["name"], "covers": covers,
             "ms": sum(s["ms"] for s in songs), "plays": sum(s["plays"] for s in songs),
             "albums": albums, "songs": songs}

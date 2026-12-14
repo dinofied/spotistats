@@ -284,9 +284,9 @@ class PictureWorker(LookupWorker):
         while True:
             try:
                 with closing(db.connect()) as c:
-                    queued = enrich.pictures_queued(c)
-                if queued:
-                    log.info("looking up pictures for %d artist(s)", queued)
+                    queued, bigs = enrich.pictures_queued(c), enrich.bigs_queued(c)
+                if queued or bigs:
+                    log.info("looking up pictures for %d artist(s), 1000px copies for %d", queued, bigs)
                     enrich.run_pictures()
             except Exception:
                 log.exception("picture pass failed")

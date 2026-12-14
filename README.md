@@ -59,7 +59,13 @@ second) and saves the picture. Where Deezer has no photo (or only one of the art
 album covers), the artist shows the cover of the album of theirs you've listened to most,
 and Deezer is asked again after 30 days.
 
-Click any song, artist or genre for its details, and any picture there to see it large. Artists and genres list their albums and
+**Sharp pictures in the details.** Windows saves album covers at 300x300, so the collector
+also fetches 1000x1000 copies from Deezer, in the same queue: the artist photos, and each
+album's cover, kept only if it shows the very same image as the one from Spotify (a wrong
+edition's cover is never used). Albums Deezer doesn't have keep their 300x300 cover, and
+are never stretched past it.
+
+Click any song, artist or genre for its details, and any picture there to see it at full size. Artists and genres list their albums and
 songs ranked by time (Songs only, when none of the songs has album info).
 
 The work is split so the collector stays light and the app never waits on the network:
@@ -129,8 +135,8 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 ## Privacy and security
 
 - **Nothing leaves your PC except genre and picture lookups.** MusicBrainz, Apple and
-  Deezer get a song's title, artist and album (Deezer also an artist's name, for the
-  picture); your history, settings and covers stay local.
+  Deezer get a song's title, artist and album (Deezer also an artist's name and an
+  album's title, for the pictures); your history, settings and covers stay local.
 - **The app's web server only answers your own app.** It listens on 127.0.0.1 only, so
   other computers can't reach it. Websites you visit can't use it either: every request
   must be addressed to 127.0.0.1/localhost and carry a secret that is new at each launch
@@ -145,7 +151,7 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 | | |
 |---|---|
 | `%USERPROFILE%\.spotistats\spotistats.db` | your listening history (SQLite) |
-| `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify, artist pictures from Deezer |
+| `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify, artist pictures and 1000x1000 copies (`*-xl.jpg`) from Deezer |
 | `%USERPROFILE%\.spotistats\config.json` | settings (tag filters) |
 | `%USERPROFILE%\.spotistats\window.json` | where the app window was last closed (delete it to open maximized again) |
 | `%USERPROFILE%\.spotistats\webview\` | the app window's own cache (compiled graphics, the time range you picked); safe to delete |
