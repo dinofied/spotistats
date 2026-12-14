@@ -9,6 +9,8 @@ For every unprocessed song, the first source that finds something wins:
   6. otherwise the song is marked processed with no genres ("Untagged").
 Apple and Deezer need no key; they cover small artists MusicBrainz doesn't know.
 
+Artist pictures come from Deezer too (run_pictures), most-listened artists first.
+
 A song is looked up once. New listens of a known song need no API calls.
 songCollector asks the services in the background (fetch) and saves their raw
 answers; the app turns those into genres when it opens (process).
@@ -18,14 +20,17 @@ database, each service's timer in rate_limits.json. A shutdown or crash loses at
 most the one request in flight; the collector picks up where it stopped.
 """
 import os
+import hashlib
 import json
 import logging
 import re
+import struct
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 import db
 
@@ -65,6 +70,9 @@ def _retry_after(err):
         return 0.0
 
 
+_RATE_FILE_LOCK = threading.Lock()  # the lookup threads share one timer file
+
+
 def _read_rates():
     try:
         data = json.loads(RATE_FILE.read_text())
@@ -96,14 +104,15 @@ class RateLimiter:
         self.strikes = int(entry.get("strikes", 0))
 
     def _save(self):
-        data = _read_rates()
-        data[self.name] = {"next": self.next_at, "blocked": self.blocked, "strikes": self.strikes}
-        tmp = RATE_FILE.with_suffix(".tmp")
-        try:  # write-then-rename: a power cut can't leave a half-written timer file
-            tmp.write_text(json.dumps(data))
-            os.replace(tmp, RATE_FILE)
-        except OSError:
-            pass
+        with _RATE_FILE_LOCK:  # read-change-write, so two threads can't undo each other's timers
+            data = _read_rates()
+            data[self.name] = {"next": self.next_at, "blocked": self.blocked, "strikes": self.strikes}
+            tmp = RATE_FILE.with_suffix(".tmp")
+            try:  # write-then-rename: a power cut can't leave a half-written timer file
+                tmp.write_text(json.dumps(data))
+                os.replace(tmp, RATE_FILE)
+            except OSError:
+                pass
 
     def wait(self):
         """Blocks until this request's turn."""
@@ -142,6 +151,7 @@ class RateLimiter:
 MB_LIMIT = RateLimiter("musicbrainz", 2.0)  # MusicBrainz allows 1/s; we send 1 per 2 s
 ITUNES_LIMIT = RateLimiter("apple", 6.0)    # Apple allows ~20/min; we send 10/min
 DEEZER_LIMIT = RateLimiter("deezer", 1.0)   # Deezer allows 50 per 5 s; we send 1/s
+PICTURE_LIMIT = RateLimiter("deezer-images", 1.0)  # Deezer's image server: 1 picture per second
 
 
 def blocked_left():
@@ -301,6 +311,263 @@ def deezer_track(artist, title, album=None):
         return {}
     detail = _deezer(f"album/{hits[0]['album']['id']}")
     return {g["name"]: 1 for g in (detail.get("genres") or {}).get("data") or [] if g.get("name")}
+
+
+# ---------------------------------------------------------- artist pictures
+
+PICTURE_RETRY = 30 * 86400      # an artist with no picture found is asked again after 30 days
+PICTURE_MAX_BYTES = 2_000_000
+PICTURE_HOSTS = re.compile(r"https://[\w-]+\.dzcdn\.net/")  # only ever download from Deezer's image server
+
+
+# Deezer's grey "no photo" silhouette. It comes under a different address per artist,
+# but always as this exact file.
+DEEZER_STAND_IN_MD5 = {"c9d19c4bba2c1605876c762729974916"}
+SAME_IMAGE = 12.0      # image_print distance below which two pictures are the same image
+ALBUMS_TO_CHECK = 20   # the artist's albums on Deezer compared with their picture
+
+
+def deezer_artist_picture(name):
+    """(Deezer artist id, picture URL at 500x500), or None. Only an exact name match
+    counts; with several, the one with the most fans."""
+    data = _deezer("search/artist", q=name, limit=10)
+    hits = [r for r in data.get("data") or [] if db.norm(r.get("name")) == db.norm(name)]
+    hits.sort(key=lambda r: -(r.get("nb_fan") or 0))
+    for r in hits:
+        url = r.get("picture_big") or ""
+        # Deezer's stand-in for "no picture" has an empty image id: .../artist//500x500-...
+        if PICTURE_HOSTS.match(url) and "/artist//" not in url:
+            return r.get("id"), url
+    return None
+
+
+def _thumb_url(url):
+    """The same Deezer image as a 64x64 PNG (small, and readable without extra libraries)."""
+    new = re.sub(r"/\d+x\d+-([\w-]+)\.jpg$", r"/64x64-\1.png", url)
+    return new if new != url else None
+
+
+# ---- telling pictures apart: a 16x16 grid of average colours (PNG only, stdlib only)
+
+def _png_rgb(data):
+    """(width, height, rows of RGB bytes) of an 8-bit, non-interlaced PNG, else None."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos, idat, hdr, plte = 8, [], None, b""
+    while pos + 8 <= len(data):
+        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        pos += 12 + n
+        if kind == b"IHDR":
+            hdr = struct.unpack(">IIBBBBB", body[:13])
+        elif kind == b"PLTE":
+            plte = body
+        elif kind == b"IDAT":
+            idat.append(body)
+        elif kind == b"IEND":
+            break
+    if not hdr:
+        return None
+    w, h, depth, ctype, _, _, interlace = hdr
+    ch = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
+    if depth != 8 or interlace or ch is None or not 0 < w * h <= 1_000_000:
+        return None
+    try:
+        raw = zlib.decompress(b"".join(idat))
+    except zlib.error:
+        return None
+    stride = w * ch
+    if len(raw) < h * (stride + 1):
+        return None
+    prev, rows = bytearray(stride), []
+    for y in range(h):
+        start = y * (stride + 1)
+        f, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        if f == 1:
+            for i in range(ch, stride):
+                line[i] = (line[i] + line[i - ch]) & 255
+        elif f == 2:
+            line = bytearray((a + b) & 255 for a, b in zip(line, prev))
+        elif f == 3:
+            for i in range(stride):
+                line[i] = (line[i] + ((line[i - ch] if i >= ch else 0) + prev[i]) // 2) & 255
+        elif f == 4:
+            for i in range(stride):
+                a = line[i - ch] if i >= ch else 0
+                b, c = prev[i], (prev[i - ch] if i >= ch else 0)
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        elif f != 0:
+            return None
+        if ctype == 2:
+            rgb = line
+        elif ctype == 6:
+            rgb = bytearray(len(line) * 3 // 4)
+            rgb[0::3], rgb[1::3], rgb[2::3] = line[0::4], line[1::4], line[2::4]
+        elif ctype == 3:
+            rgb = bytearray(b"".join(plte[i * 3:i * 3 + 3] or b"\0\0\0" for i in line))
+        else:  # grey (+ alpha)
+            g = line[0::ch]
+            rgb = bytearray(len(g) * 3)
+            rgb[0::3] = rgb[1::3] = rgb[2::3] = g
+        rows.append(rgb)
+        prev = line
+    return w, h, rows
+
+
+def image_print(data):
+    """A PNG's average colours on a 16x16 grid, as 768 bytes (hex), or None."""
+    img = _png_rgb(data)
+    if not img:
+        return None
+    w, h, rows = img
+    out = []
+    for gy in range(16):
+        y0, y1 = gy * h // 16, max(gy * h // 16 + 1, (gy + 1) * h // 16)
+        for gx in range(16):
+            x0, x1 = gx * w // 16, max(gx * w // 16 + 1, (gx + 1) * w // 16)
+            sums, n = [0, 0, 0], 0
+            for y in range(y0, y1, max(1, (y1 - y0) // 6)):  # a few rows per cell is plenty
+                row = rows[y]
+                for x in range(x0, x1, max(1, (x1 - x0) // 6)):
+                    sums[0] += row[3 * x]; sums[1] += row[3 * x + 1]; sums[2] += row[3 * x + 2]
+                    n += 1
+            out += [s // n for s in sums]
+    return bytes(out).hex()
+
+
+def print_distance(a, b):
+    """Mean difference per colour value (0 = same image; a different image is ~25 or more)."""
+    a, b = bytes.fromhex(a), bytes.fromhex(b)
+    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+def _local_cover_prints(conn, artist_id):
+    """Prints of the album covers saved for this artist's songs (worked out once per album)."""
+    out = []
+    for r in conn.execute(
+            """SELECT DISTINCT al.id, al.cover, al.cover_print FROM albums al JOIN tracks t ON t.album_id=al.id
+               WHERE (t.artist_id=? OR al.artist_id=?) AND al.cover IS NOT NULL""", (artist_id, artist_id)):
+        p = r["cover_print"]
+        if p is None:
+            try:
+                p = image_print((db.COVERS_DIR / r["cover"]).read_bytes()) or ""
+            except OSError:
+                p = ""
+            conn.execute("UPDATE albums SET cover_print=? WHERE id=?", (p, r["id"]))
+            conn.commit()
+        if p:
+            out.append(p)
+    return out
+
+
+def is_album_cover(conn, artist_id, deezer_id, url):
+    """True if the artist's 'picture' is really one of their album covers (Deezer uses
+    one when an artist has no photo). Compared first with the covers saved here, then
+    with the artist's albums on Deezer."""
+    thumb = _thumb_url(url)
+    got = get_image(thumb, PICTURE_LIMIT) if thumb else None
+    pic = image_print(got[0]) if got else None
+    if not pic:
+        return False  # can't tell; keep it
+    if any(print_distance(pic, p) < SAME_IMAGE for p in _local_cover_prints(conn, artist_id)):
+        return True
+    albums = _deezer(f"artist/{deezer_id}/albums", limit=ALBUMS_TO_CHECK).get("data") or []
+    for al in albums[:ALBUMS_TO_CHECK]:
+        md5 = al.get("md5_image") or ""
+        if not re.fullmatch(r"[0-9a-f]{32}", md5):
+            continue
+        got = get_image(f"https://cdn-images.dzcdn.net/images/cover/{md5}/64x64-000000-80-0-0.png", PICTURE_LIMIT)
+        other = image_print(got[0]) if got else None
+        if other and print_distance(pic, other) < SAME_IMAGE:
+            return True
+    return False
+
+
+def get_image(url, limiter):
+    """Downloads one JPEG/PNG (in the limiter's queue). Returns (bytes, ext) or None."""
+    host = urllib.parse.urlsplit(url).netloc
+    limiter.wait()
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = resp.read(PICTURE_MAX_BYTES + 1)
+    except urllib.error.HTTPError as e:
+        if e.code in (429, 503):
+            log.info("%s refused: HTTP %s, retry-after=%s", host, e.code, e.headers.get("Retry-After"))
+            raise RateLimited(host, limiter.refused(_retry_after(e))) from e
+        if e.code in (403, 404, 410):
+            limiter.succeeded()
+            return None
+        raise LookupError_(f"HTTP {e.code} from {host}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise LookupError_(f"network error: {e}") from e
+    limiter.succeeded()
+    if len(data) > PICTURE_MAX_BYTES:
+        return None
+    if data[:3] == b"\xff\xd8\xff":
+        return data, "jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return data, "png"
+    return None  # not an image we serve
+
+
+_PICTURE_QUEUE_SQL = """SELECT ar.id, ar.name FROM artists ar
+    LEFT JOIN (SELECT t.artist_id, SUM(l.ms_listened) AS ms FROM listens l
+               JOIN tracks t ON t.id=l.track_id GROUP BY t.artist_id) p ON p.artist_id=ar.id
+    WHERE ar.picture IS NULL AND ar.picture_checked < ?
+      AND EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id=ar.id)
+    ORDER BY COALESCE(p.ms, 0) DESC, ar.id"""
+
+
+def pictures_queued(conn):
+    """Artists still waiting for a picture lookup."""
+    return conn.execute(f"SELECT COUNT(*) FROM ({_PICTURE_QUEUE_SQL})",
+                        (time.time() - PICTURE_RETRY,)).fetchone()[0]
+
+
+_pictures_lock = threading.Lock()
+
+
+def run_pictures():
+    """Collector side: look up pictures for artists that have none, most-listened
+    first, one request at a time (Deezer's queue, then its image server's).
+    A refusal or network error ends the run; the collector tries again later."""
+    if not _pictures_lock.acquire(blocking=False):
+        return
+    conn = db.connect()
+    try:
+        while True:
+            row = conn.execute(_PICTURE_QUEUE_SQL + " LIMIT 1", (time.time() - PICTURE_RETRY,)).fetchone()
+            if row is None:
+                break
+            found = deezer_artist_picture(row["name"])
+            got, why = None, "none found"
+            if found and is_album_cover(conn, row["id"], *found):
+                why = "only an album cover"
+            elif found:
+                got = get_image(found[1], PICTURE_LIMIT)
+                if got and hashlib.md5(got[0]).hexdigest() in DEEZER_STAND_IN_MD5:
+                    got, why = None, "only Deezer's stand-in"
+            name = None
+            if got:
+                data, ext = got
+                name = f"artist-{row['id']}.{ext}"
+                tmp = db.COVERS_DIR / (name + ".tmp")
+                tmp.write_bytes(data)
+                os.replace(tmp, db.COVERS_DIR / name)
+            conn.execute("UPDATE artists SET picture=?, picture_checked=? WHERE id=?",
+                         (name, int(time.time()), row["id"]))
+            conn.commit()
+            log.info("picture for %s: %s", row["name"], name or why)
+    except LookupError_ as e:
+        log.warning("picture lookups stopped, will retry later: %s", e)
+    except Exception:  # never take the collector down
+        log.exception("picture lookup failed")
+    finally:
+        conn.close()
+        _pictures_lock.release()
 
 
 # Apple/Deezer names like "Hip-Hop/Rap" -> the genre names the rest of the app uses

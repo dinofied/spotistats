@@ -409,12 +409,12 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 @keyframes fade-in { from { opacity: 0; } }
 
 /* ---------------------------------------------------------- song details */
-[data-track] { cursor: pointer; }
+[data-track], [data-artist] { cursor: pointer; }
 .row.selected, .hrow.selected { background: var(--accent-soft); }
 .row.selected:hover, .hrow.selected:hover { background: var(--accent-soft); }
-.place[data-track] .art { transition: transform .2s ease, box-shadow .2s ease; }
-.place[data-track]:hover .art { transform: translateY(-2px); box-shadow: var(--shadow); }
-[data-track]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.place[data-track] .art, .place[data-artist] .art { transition: transform .2s ease, box-shadow .2s ease; }
+.place[data-track]:hover .art, .place[data-artist]:hover .art { transform: translateY(-2px); box-shadow: var(--shadow); }
+[data-track]:focus-visible, [data-artist]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* No panel of its own: no background, border or shadow. The page's elements glide
    left as the column opens and the details slide in beside them from the right.
    Pinned to the top of the scroll area, so they stay in view while the list scrolls. */
@@ -427,8 +427,33 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 }
 .detail-open .detail-inner { opacity: 1; transform: none; transition-duration: .38s, .56s; transition-delay: .12s, .08s; }
 /* The card: placed by app.js one gap after the list, with the x just above and right of it. */
-.detail-card { position: relative; margin: auto 0 auto var(--card-x, 40px); width: var(--card-w, 280px); flex: none; }
-.detail-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
+.detail-card {
+  position: relative; margin: auto 0 auto var(--card-x, 40px); width: var(--card-w, 280px); flex: none;
+  display: flex; flex-direction: column; max-height: 100%;
+}
+.detail-card.no-anim, .detail-card.no-anim * { transition: none !important; }
+.detail-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-height: 0; }
+.detail-inner { contain: strict; }  /* changes inside never re-lay out the page */
+/* Artist: round picture, smaller while a long list needs the room. */
+.detail-body .art.round { width: 220px; max-width: 100%; border-radius: 50%; flex: none;
+  transition: width .45s cubic-bezier(.3,.7,.2,1), font-size .45s ease; }
+.detail-card.compact .detail-body .art.round { width: 112px; font-size: 36px; }
+.detail-tabs { margin-top: 14px; flex: none; }
+.detail-list { align-self: stretch; height: 0; min-height: 0; margin-top: 12px; text-align: left;
+  overflow: hidden; overscroll-behavior: contain; scrollbar-width: thin;
+  transition: height .45s cubic-bezier(.3,.7,.2,1); }
+/* Scrollable only when it has more rows than room, and never while it is still growing. */
+.detail-list.scrolls { mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+.detail-list.scrolls:not(.sizing) { overflow-y: auto; }
+.detail-list-inner.fade-in { animation: detail-swap .3s cubic-bezier(.3,.7,.2,1) both; }
+.drow { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; }
+.drow:hover { background: var(--hover); }
+.drank { width: 22px; flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.detail-body .drow .art { width: 36px; flex: none; margin: 0; border-radius: 6px; box-shadow: none; font-size: 13px; }
+.dmain { min-width: 0; flex: 1; }
+.dname { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dnums { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dempty { padding: 12px 8px; color: var(--muted); font-size: 13px; text-align: center; }
 .detail-body.swap { animation: detail-swap .3s cubic-bezier(.3,.7,.2,1) both; }
 @keyframes detail-swap { from { opacity: 0; transform: translateX(24px); } }
 .detail-title { font-size: 21px; line-height: 1.25; margin-bottom: 14px; overflow-wrap: anywhere; }
@@ -457,7 +482,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   .summary, .tiles { grid-template-columns: repeat(2, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  main, .detail-inner { transition: none; }
+  main, .detail-inner, .detail-list, .detail-body .art.round { transition: none; }
   .detail-body.swap { animation: none; }
 }
 

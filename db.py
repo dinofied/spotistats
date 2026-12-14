@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS artists (
     id           INTEGER PRIMARY KEY,
     name         TEXT    NOT NULL,
     name_key     TEXT    NOT NULL UNIQUE,
-    tags_checked INTEGER NOT NULL DEFAULT 0      -- artist-level tags fetched (fallback cache)
+    tags_checked INTEGER NOT NULL DEFAULT 0,     -- artist-level tags fetched (fallback cache)
+    picture      TEXT,                           -- artist picture, file name inside covers/
+    picture_checked INTEGER NOT NULL DEFAULT 0   -- unix time a picture was last looked for (0 = never)
 );
 CREATE TABLE IF NOT EXISTS albums (
     id           INTEGER PRIMARY KEY,
@@ -48,6 +50,7 @@ CREATE TABLE IF NOT EXISTS albums (
     title        TEXT    NOT NULL,
     title_key    TEXT    NOT NULL,
     cover        TEXT,                           -- file name inside covers/
+    cover_print  TEXT,                           -- tiny colour grid of the cover (enrich.image_print)
     tags_checked INTEGER NOT NULL DEFAULT 0,     -- album-level tags fetched (fallback cache)
     UNIQUE (artist_id, title_key)
 );
@@ -126,8 +129,16 @@ def connect():
 
 def init_schema(conn):
     conn.executescript(SCHEMA)
+    # columns added later, for databases made before them
     if "duration_ms" not in {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}:
-        conn.execute("ALTER TABLE tracks ADD COLUMN duration_ms INTEGER")  # databases made before it
+        conn.execute("ALTER TABLE tracks ADD COLUMN duration_ms INTEGER")
+    if "cover_print" not in {r[1] for r in conn.execute("PRAGMA table_info(albums)")}:
+        conn.execute("ALTER TABLE albums ADD COLUMN cover_print TEXT")
+    artist_cols = {r[1] for r in conn.execute("PRAGMA table_info(artists)")}
+    if "picture" not in artist_cols:
+        conn.execute("ALTER TABLE artists ADD COLUMN picture TEXT")
+    if "picture_checked" not in artist_cols:
+        conn.execute("ALTER TABLE artists ADD COLUMN picture_checked INTEGER NOT NULL DEFAULT 0")
     conn.commit()
 
 

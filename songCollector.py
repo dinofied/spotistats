@@ -270,6 +270,31 @@ class LookupWorker(threading.Thread):
                 time.sleep(LOOKUP_DELAY_SECONDS)
 
 
+class PictureWorker(LookupWorker):
+    """Looks up artist pictures (Deezer), most-listened artists first. Its own
+    thread, so a long wait on a genre service doesn't hold pictures back."""
+
+    def __init__(self):
+        threading.Thread.__init__(self, name="pictures", daemon=True)
+        self.wake = threading.Event()
+
+    def run(self):
+        import enrich
+        time.sleep(LOOKUP_DELAY_SECONDS)
+        while True:
+            try:
+                with closing(db.connect()) as c:
+                    queued = enrich.pictures_queued(c)
+                if queued:
+                    log.info("looking up pictures for %d artist(s)", queued)
+                    enrich.run_pictures()
+            except Exception:
+                log.exception("picture pass failed")
+            if self.wake.wait(LOOKUP_CHECK_SECONDS):
+                self.wake.clear()
+                time.sleep(LOOKUP_DELAY_SECONDS)
+
+
 # ------------------------------------------------------------------ WinRT
 
 async def _ask(call):
@@ -346,9 +371,14 @@ async def run():
     merged = db.merge_split_listens(conn)  # older listens a pause split in two
     if merged:
         log.info("joined %d listen(s) that a pause had split", merged)
-    worker = LookupWorker()
+    worker, pictures = LookupWorker(), PictureWorker()
     worker.start()
-    tracker = Tracker(conn, cfg, on_new_listen=worker.nudge)
+    pictures.start()
+
+    def new_listen():
+        worker.nudge()
+        pictures.nudge()  # maybe a new artist
+    tracker = Tracker(conn, cfg, on_new_listen=new_listen)
     mgr = await _ask(Manager.request_async())
     log.info("songCollector started")
     seen_cfg, recording = _config_stamp(), cfg.get("record", True)

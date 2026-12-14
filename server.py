@@ -146,6 +146,11 @@ class Handler(BaseHTTPRequestHandler):
                 left = enrich.blocked_left()
                 return self.send_json({"job": portable.JOB, "pending": queued + fetched, "fetched": fetched,
                                        "paused_min": int(left // 60) + 1 if left else 0})
+            m = re.fullmatch(r"/api/artist/(\d+)", path)
+            if m:
+                a, b = self.range_args(q)
+                d = stats.artist_detail(conn(), int(m.group(1)), a, b)
+                return self.send_json(d) if d else self.send_json({"error": "no such artist"}, 404)
             m = re.fullmatch(r"/api/track/(\d+)", path)
             if m:
                 a, b = self.range_args(q)

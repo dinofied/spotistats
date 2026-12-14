@@ -91,24 +91,16 @@ def top_artists(conn, a, b, limit=50, offset=0, sort="time"):
                FROM listens l JOIN tracks t ON t.id=l.track_id
                WHERE l.started_at>=? AND l.started_at<?
                GROUP BY t.artist_id
-               ORDER BY """ + _order(sort, "ms", "plays") + """, t.artist_id LIMIT ? OFFSET ?),
-           art AS (   -- cover of the artist's most-listened album in this range
-               SELECT t.artist_id, al.cover,
-                      ROW_NUMBER() OVER (PARTITION BY t.artist_id ORDER BY SUM(l.ms_listened) DESC) AS rn
-               FROM listens l JOIN tracks t ON t.id=l.track_id JOIN albums al ON al.id=t.album_id
-               WHERE l.started_at>=? AND l.started_at<? AND al.cover IS NOT NULL
-                 AND t.artist_id IN (SELECT artist_id FROM per_artist)
-               GROUP BY t.artist_id, al.id)
-           SELECT ar.id, ar.name, p.ms, p.plays, p.songs, art.cover
+               ORDER BY """ + _order(sort, "ms", "plays") + """, t.artist_id LIMIT ? OFFSET ?)
+           SELECT ar.id, ar.name, p.ms, p.plays, p.songs, ar.picture
            FROM per_artist p JOIN artists ar ON ar.id=p.artist_id
-           LEFT JOIN art ON art.artist_id=p.artist_id AND art.rn=1
            ORDER BY """ + _order(sort, "p.ms", "p.plays") + """, ar.name""",
-        (a, b, limit, offset, a, b),
+        (a, b, limit, offset),
     ).fetchall()
     out = []
     for r in rows:
         d = dict(r)
-        d["covers"] = [d.pop("cover")] if r["cover"] else []
+        d["covers"] = [d.pop("picture")] if r["picture"] else []  # the artist's own picture, never an album
         d["sub"] = f"{d['songs']} song{'s' if d['songs'] != 1 else ''}"
         out.append(d)
     return out
@@ -185,6 +177,31 @@ def track_detail(conn, track_id, a, b):
     d = dict(row)
     d["covers"] = [d.pop("cover")] if row["cover"] else []
     return d
+
+
+def artist_detail(conn, artist_id, a, b):
+    """One artist for the detail panel: picture, plays and time in the range, and
+    their albums and songs in the range, each ranked by time. None if no such artist."""
+    ar = conn.execute("SELECT id, name, picture FROM artists WHERE id=?", (artist_id,)).fetchone()
+    if ar is None:
+        return None
+    songs = [dict(r) for r in conn.execute(
+        """SELECT t.id, t.title AS name, al.title AS album, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+           FROM listens l JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
+           WHERE t.artist_id=? AND l.started_at>=? AND l.started_at<?
+           GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (artist_id, a, b))]
+    albums = []
+    for r in conn.execute(
+        """SELECT al.id, al.title AS name, al.cover, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+           FROM listens l JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
+           WHERE t.artist_id=? AND l.started_at>=? AND l.started_at<?
+           GROUP BY al.id ORDER BY ms DESC, plays DESC, al.title""", (artist_id, a, b)):
+        d = dict(r)
+        d["covers"] = [d.pop("cover")] if r["cover"] else []
+        albums.append(d)
+    return {"id": ar["id"], "name": ar["name"], "covers": [ar["picture"]] if ar["picture"] else [],
+            "ms": sum(s["ms"] for s in songs), "plays": sum(s["plays"] for s in songs),
+            "albums": albums, "songs": songs}
 
 
 TOP = {"songs": top_tracks, "artists": top_artists, "genres": top_genres}

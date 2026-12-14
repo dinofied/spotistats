@@ -53,6 +53,11 @@ No accounts or keys needed. For each new song the first source that finds someth
 
 Apple and Deezer cover small artists MusicBrainz doesn't know.
 
+**Artist pictures** come from Deezer too. Windows only gets the album cover from Spotify,
+so the collector looks each artist up on Deezer once (most-listened first, 1 request a
+second) and saves the picture. Artists Deezer has no picture for show their initials and
+are asked again after 30 days.
+
 The work is split so the collector stays light and the app never waits on the network:
 
 - **songCollector** asks the services about each new song in the background, about 20 seconds
@@ -119,8 +124,9 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 
 ## Privacy and security
 
-- **Nothing leaves your PC except genre lookups.** MusicBrainz, Apple and Deezer get a
-  song's title, artist and album; your history, settings and covers stay local.
+- **Nothing leaves your PC except genre and picture lookups.** MusicBrainz, Apple and
+  Deezer get a song's title, artist and album (Deezer also an artist's name, for the
+  picture); your history, settings and covers stay local.
 - **The app's web server only answers your own app.** It listens on 127.0.0.1 only, so
   other computers can't reach it. Websites you visit can't use it either: every request
   must be addressed to 127.0.0.1/localhost and carry a secret that is new at each launch
@@ -135,7 +141,7 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 | | |
 |---|---|
 | `%USERPROFILE%\.spotistats\spotistats.db` | your listening history (SQLite) |
-| `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify |
+| `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify, artist pictures from Deezer |
 | `%USERPROFILE%\.spotistats\config.json` | settings (tag filters) |
 | `%USERPROFILE%\.spotistats\songCollector.log` | collector log, if something seems off |
 
