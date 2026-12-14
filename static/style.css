@@ -425,7 +425,9 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 /* Fixed width inside, so the content doesn't squeeze while the column opens. */
 .detail-inner {
   width: var(--detail-w); height: 100%; overflow: hidden auto; display: flex; flex-direction: column;
-  padding: calc(var(--topbar-h, 130px) + 16px) 0 32px; opacity: 0; transform: translateX(72px);
+  /* top: the header, then room for the x (34 px above the card) and an 8 px gap, so the
+     x never slides under the header when the card is as tall as it can be */
+  padding: calc(var(--topbar-h, 130px) + 42px) 0 32px; opacity: 0; transform: translateX(72px);
   transition: opacity .25s ease, transform .5s cubic-bezier(.3,.7,.2,1);
 }
 .detail-open .detail-inner { opacity: 1; transform: none; transition-duration: .38s, .56s; transition-delay: .12s, .08s; }
