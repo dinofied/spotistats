@@ -77,9 +77,17 @@ function activate(seg, btn) {
   seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
   placePill(seg);
 }
-const replacePills = () => document.querySelectorAll(".seg.has-pill").forEach((s) => placePill(s, false));
-new ResizeObserver(replacePills).observe(document.querySelector(".page"));  // window resizes, and the song details opening
-document.fonts?.ready.then(replacePills);  // widths change once the fonts are in
+// Re-place pills only when a bar's own width changed (window resizes, wrapping on small
+// screens), not on every frame while the list glides aside for the song details.
+const pillWidths = new WeakMap();
+const replacePills = (force) => document.querySelectorAll(".seg.has-pill").forEach((s) => {
+  const w = s.clientWidth;
+  if (force !== true && pillWidths.get(s) === w) return;
+  pillWidths.set(s, w);
+  placePill(s, false);
+});
+new ResizeObserver(replacePills).observe(document.querySelector(".page"));
+document.fonts?.ready.then(() => replacePills(true));  // widths change once the fonts are in
 
 // Covers fade in once loaded instead of popping in.
 document.addEventListener("load", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("loaded"); }, true);
@@ -688,6 +696,7 @@ const COMPACT_W = 600;   // style.css: @container page (max-width: 600px)
 const LIST_W = VIEW_W - 2 * VIEW_PAD, LIST_MIN = 660, CARD_W = 340, CARD_MIN = 200;
 const mainEl = $("main"), topbarEl = $(".topbar");
 let lastMainW = 0;
+const detailVars = {};
 
 function planDetail(total, gutter, pad) {
   // total: main's full width (the sidebar's edge to the screen's); gutter: scrollbar space per side
@@ -709,7 +718,10 @@ function layoutDetail() {
     const q = planDetail(total, gutter, COMPACT_PAD);
     if (q.page <= COMPACT_W) p = q;
   }
-  const set = (k, v) => appEl.style.setProperty(k, `${Math.round(v * 10) / 10}px`);
+  const set = (k, v) => {  // write only real changes: each write restyles the whole page
+    const s = `${Math.round(v * 10) / 10}px`;
+    if (detailVars[k] !== s) { detailVars[k] = s; appEl.style.setProperty(k, s); }
+  };
   const resized = total !== lastMainW;
   if (resized) mainEl.classList.add("no-anim");  // follow window resizes at once; only open/close glide
   set("--page-closed", inner);
@@ -724,7 +736,6 @@ function layoutDetail() {
 layoutDetail();
 new ResizeObserver(layoutDetail).observe(mainEl);
 new ResizeObserver(layoutDetail).observe(topbarEl);
-new ResizeObserver(layoutDetail).observe(view);
 
 function markSelected() {
   view.querySelectorAll("[data-track]").forEach((r) =>
@@ -736,6 +747,8 @@ async function showDetail(id, { refresh = false } = {}) {
   let d;
   try { d = await api(`/api/track/${id}?${rangeQuery()}`); } catch { return; }
   if (token !== detail.token) return;  // another song was clicked meanwhile
+  await readyCover(d);  // load and decode the cover first, so it doesn't pop in mid-slide
+  if (token !== detail.token) return;
   const swap = !refresh && detail.id != null && detail.id !== id;
   const opening = detail.id == null;
   detail.id = id;
@@ -747,7 +760,7 @@ async function showDetail(id, { refresh = false } = {}) {
   const key = JSON.stringify(d);
   if (refresh && key === detail.key) return;  // nothing new: leave the cover in place
   detail.key = key;
-  detailBody.innerHTML = html;
+  detailBody.innerHTML = html.replace(' loading="lazy"', "");  // already loaded; lazy would wait for the slide
   markLoaded(detailBody);
   if (swap) { detailBody.classList.remove("swap"); void detailBody.offsetWidth; detailBody.classList.add("swap"); }
   if (opening) {
@@ -756,6 +769,14 @@ async function showDetail(id, { refresh = false } = {}) {
     detailEl.setAttribute("aria-hidden", "false");
   }
   markSelected();
+}
+
+/** Load and decode a song's cover before it is shown (at most 400ms, then go anyway). */
+function readyCover(d) {
+  if (!d.covers?.length) return;
+  const img = new Image();
+  img.src = `/covers/${d.covers[0]}`;  // same URL as art() renders, so the page reuses it
+  return Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
 }
 
 function closeDetail() {
