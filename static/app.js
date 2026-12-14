@@ -1,6 +1,6 @@
 "use strict";
 
-const TITLES = { home: "Home", insights: "Insights", songs: "Songs", artists: "Artists", genres: "Genres", history: "History", settings: "Settings" };
+const TITLES = { home: "Home", insights: "Insights", songs: "Songs", albums: "Albums", artists: "Artists", genres: "Genres", history: "History", settings: "Settings" };
 const PAGE = 100;
 
 const state = loadState();
@@ -117,8 +117,8 @@ function initials(text) {
     .map((w) => w[0]).join("").toUpperCase() || "♪";
 }
 
-/** Album art for songs, a 2x2 mosaic for genres, the photo (or an album cover) for
- *  artists; all square with the same corners, initials when there is no picture. */
+/** Album art for songs and albums, a 2x2 mosaic for genres, the photo (or an album
+ *  cover) for artists; all square with the same corners, initials when there is no picture. */
 function art(item, kind) {
   const covers = item.covers || [];
   if (kind === "genres" && covers.length > 1) {
@@ -132,11 +132,13 @@ function art(item, kind) {
   return `<div class="art placeholder" style="background:linear-gradient(135deg,hsl(${h} 32% 46%),hsl(${(h + 40) % 360} 38% 34%))">${esc(initials(item.name))}</div>`;
 }
 
-/** Makes a row open the song, artist or genre detail panel (click, or Enter when focused). */
+/** Makes a row open the song, album, artist or genre detail panel (click, or Enter when focused). */
 const trackAttrs = (id) => ` data-track="${Number(id)}" tabindex="0" role="button"`;
-const OPENS = { songs: "track", artists: "artist", genres: "genre" };  // list kind -> detail kind (data-*)
+const OPENS = { songs: "track", albums: "album", artists: "artist", genres: "genre" };  // list kind -> detail kind (data-*)
 const itemAttrs = (kind, id) => (OPENS[kind] ? ` data-${OPENS[kind]}="${Number(id)}" tabindex="0" role="button"` : "");
-const OPENABLE = "[data-track], [data-artist], [data-genre]";
+const DETAIL_KINDS = Object.values(OPENS);
+const OPENABLE = DETAIL_KINDS.map((k) => `[data-${k}]`).join(", ");
+const kindOf = (el) => DETAIL_KINDS.find((k) => el.dataset[k] != null);
 
 function emptyState(title, text) {
   return `<div class="empty-state"><h2>${esc(title)}</h2><div>${esc(text)}</div></div>`;
@@ -187,11 +189,11 @@ async function renderHome(token) {
   let note = "";
   if (d.summary.pending_tracks) note = `<p class="note">${plural(d.summary.pending_tracks, "song")} still waiting for genres (looked up in the background), so genre stats may change.</p>`;
   view.innerHTML = summaryStrip(d.summary) +
-    `<div class="podiums">${podium("songs", d.songs)}${podium("artists", d.artists)}${podium("genres", d.genres)}</div>` + note;
+    `<div class="podiums">${podium("songs", d.songs)}${podium("albums", d.albums)}${podium("artists", d.artists)}${podium("genres", d.genres)}</div>` + note;
 }
 
 // ------------------------------------------------------------------ lists
-const SORTABLE = new Set(["songs", "artists"]);
+const SORTABLE = new Set(["songs", "albums", "artists"]);
 const sortBy = (kind) => (SORTABLE.has(kind) && state.sort === "plays" ? "plays" : "time");
 const metric = (it, sort) => (sort === "plays" ? it.plays : it.ms);
 
@@ -683,7 +685,8 @@ function settle() {
 // ----------------------------------------------------------- song details
 // Clicking a song slides a panel in on the right (the page glides left to make
 // room): big cover, name, artist - album, length, and plays - time in the range.
-// What the details show: kind "track" | "artist", and for an artist which list is open.
+// What the details show: kind "track" | "album" | "artist" | "genre", and for the last
+// three which list is open.
 const detail = { kind: null, id: null, token: 0, key: "", data: null, tab: null };
 const appEl = $(".app"), detailEl = $("#detail"), detailBody = $("#detail-body");
 
@@ -746,7 +749,7 @@ new ResizeObserver(layoutDetail).observe(topbarEl);
 
 function markSelected() {
   view.querySelectorAll(OPENABLE).forEach((r) => {
-    const kind = r.dataset.track ? "track" : r.dataset.artist ? "artist" : "genre";
+    const kind = kindOf(r);
     r.classList.toggle("selected", detail.id != null && detail.kind === kind && Number(r.dataset[kind]) === detail.id);
   });
 }
@@ -757,14 +760,16 @@ const trackDetailHtml = (d) => `<h2 class="detail-title">${esc(d.name)}</h2>
   <div class="detail-len">${songLength(d.duration_ms)}</div>
   <div class="detail-stats">${plural(d.plays, "play")} - ${fmtTime(d.ms)}</div>`;
 
-// Artist or genre: name, picture (a genre's is a mosaic of its top album covers), time
-// and plays, then Albums / Songs (Songs only when none of its songs has album info). The
-// list opens only once one is picked, and scrolls; when it's longer than the room below,
-// the picture shrinks and everything moves up to give it more.
-const LISTS = new Set(["artist", "genre"]);
+// Album, artist or genre: name, picture (a genre's is a mosaic of its top album covers),
+// an album's artist, time and plays, then Albums / Songs (an album: Songs only; Songs only
+// too when none of the songs has album info). The list opens only once one is picked, and
+// scrolls; when it's longer than the room below, the picture shrinks and everything moves
+// up to give it more.
+const LISTS = new Set(["album", "artist", "genre"]);
 const hasAlbums = (d) => d.albums.some((a) => a.id != null);
 const listDetailHtml = (d, kind) => `<h2 class="detail-title">${esc(d.name)}</h2>
-  ${art(d, kind === "artist" ? "artists" : "genres").replace('class="art', 'class="art pic')}
+  ${art(d, kind + "s").replace('class="art', 'class="art pic')}
+  ${kind === "album" ? `<div class="detail-sub">${esc(d.artist)}</div>` : ""}
   <div class="detail-stats">${fmtTime(d.ms)} - ${plural(d.plays, "play")}</div>
   <div class="seg small detail-tabs" role="group" aria-label="Show the ${kind}'s">
     ${hasAlbums(d) ? `<button data-tab="albums">Albums</button>` : ""}<button data-tab="songs">Songs</button></div>
@@ -777,13 +782,17 @@ const detailRow = (i, name, it, cover) => `<div class="drow">
   </div>`;
 
 // An artist's rows show the album with each song; a genre's, whose songs are by many
-// artists, show the artist with each song and album.
+// artists, show the artist with each song and album. An album's songs all share its
+// cover, so they have none, and show their artists only when those differ from the album's.
 function detailListHtml(d, tab, kind) {
   const by = (name, artist) => (kind === "genre" && artist ? `${name} - ${artist}` : name);
+  const songName = (s) => kind === "genre" ? by(s.name, s.artist)
+    : kind === "album" ? (s.artist && s.artist.toLowerCase() !== d.artist.toLowerCase() ? `${s.name} - ${s.artist}` : s.name)
+    : s.album ? `${s.name} - ${s.album}` : s.name;
   const rows = tab === "albums"
     ? d.albums.map((a, i) => detailRow(i, a.name ? by(a.name, a.artist) : "No album", a, art({ ...a, name: a.name || "?" }, "songs")))
-    : d.songs.map((s, i) => detailRow(i, kind === "genre" ? by(s.name, s.artist) : s.album ? `${s.name} - ${s.album}` : s.name, s,
-        art(s, "songs")));  // the song's album cover, as album rows have
+    : d.songs.map((s, i) => detailRow(i, songName(s), s,
+        kind === "album" ? "" : art(s, "songs")));  // the song's album cover, as album rows have
   return `<div class="detail-list-inner">${rows.join("") || `<div class="dempty">Nothing in this period</div>`}</div>`;
 }
 
@@ -791,7 +800,7 @@ function detailListHtml(d, tab, kind) {
 // makes room for (shrinking only as much as needed for those, never more). Its full size
 // is set per picture by sizePicture().
 const PIC_SMALL = 130, LIST_ROWS = 5, PIC_NO_IMAGE = 300;
-// Every details picture (song, artist, genre) is shown at one size. The details use the
+// Every details picture (song, album, artist, genre) is shown at one size. The details use the
 // 1000x1000 copies from Deezer, so 360 px is sharp; a picture that only has a smaller
 // copy (an album Deezer doesn't have: Windows' 300x300) is never stretched past it.
 const PIC_SIZE = 360;
@@ -825,7 +834,7 @@ function sizePicture() {
 }
 const detailCard = $(".detail-card"), detailInner = $(".detail-inner");
 
-/** Show (or re-fit) the artist's or genre's album or song list: as tall as its rows, up
+/** Show (or re-fit) the album's, artist's or genre's album or song list: as tall as its rows, up
  *  to the room left. If the rows don't fit, the picture shrinks so more of them show. */
 function showDetailList(tab, { animate = true } = {}) {
   const seg = detailBody.querySelector(".detail-tabs"), list = $("#detail-list");
@@ -894,7 +903,7 @@ async function showDetail(kind, id, { refresh = false } = {}) {
   const opening = detail.id == null;
   const key = JSON.stringify(d);
   if (same && key === detail.key) return;  // nothing new: leave the picture in place
-  if (!same) detail.tab = null;  // a newly picked artist or genre starts without a list
+  if (!same) detail.tab = null;  // a newly picked album, artist or genre starts without a list
   if (detail.tab === "albums" && !hasAlbums(d)) detail.tab = null;  // new range: no albums any more
   Object.assign(detail, { kind, id, key, data: d });
   if (!detail.tab) detailCard.style.removeProperty("--pic");
@@ -982,7 +991,7 @@ view.addEventListener("click", (e) => {
   if (t) openDetailFor(t);
 });
 const openDetailFor = (el) => {
-  const kind = el.dataset.track ? "track" : el.dataset.artist ? "artist" : "genre";
+  const kind = kindOf(el);
   showDetail(kind, Number(el.dataset[kind]));
 };
 view.addEventListener("keydown", (e) => {

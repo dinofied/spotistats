@@ -83,6 +83,31 @@ def top_tracks(conn, a, b, limit=50, offset=0, sort="time"):
     return out
 
 
+def top_albums(conn, a, b, limit=50, offset=0, sort="time"):
+    """Albums ranked by the time (or plays) of their songs in the range. Songs with no
+    album info are left out."""
+    rows = conn.execute(
+        """WITH per_album AS (
+               SELECT t.album_id, SUM(l.ms_listened) AS ms, COUNT(*) AS plays,
+                      COUNT(DISTINCT t.id) AS songs
+               FROM listens l JOIN tracks t ON t.id=l.track_id
+               WHERE l.started_at>=? AND l.started_at<? AND t.album_id IS NOT NULL
+               GROUP BY t.album_id
+               ORDER BY """ + _order(sort, "ms", "plays") + """, t.album_id LIMIT ? OFFSET ?)
+           SELECT al.id, al.title AS name, ar.name AS artist, al.cover, p.ms, p.plays, p.songs
+           FROM per_album p JOIN albums al ON al.id=p.album_id JOIN artists ar ON ar.id=al.artist_id
+           ORDER BY """ + _order(sort, "p.ms", "p.plays") + """, al.title, al.id""",
+        (a, b, limit, offset),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["covers"] = [d.pop("cover")] if r["cover"] else []
+        d["sub"] = f"{d['artist']} · {d['songs']} song{'s' if d['songs'] != 1 else ''}"
+        out.append(d)
+    return out
+
+
 # An artist's picture: their own photo if one was found, else the cover of the album of
 # theirs listened to most (of all time, so it doesn't change with the range).
 _ARTIST_PIC = """COALESCE({ar}.picture, (
@@ -229,6 +254,26 @@ def artist_detail(conn, artist_id, a, b):
             "albums": albums, "songs": songs}
 
 
+def album_detail(conn, album_id, a, b):
+    """One album for the detail panel: cover (the 1000x1000 copy, if there is one), its
+    artist, plays and time in the range, and its songs in the range ranked by time.
+    None if there is no such album."""
+    al = conn.execute(
+        """SELECT al.id, al.title AS name, ar.name AS artist, al.cover, al.cover_big
+           FROM albums al JOIN artists ar ON ar.id=al.artist_id WHERE al.id=?""", (album_id,)).fetchone()
+    if al is None:
+        return None
+    songs = [dict(r) for r in conn.execute(
+        """SELECT t.id, t.title AS name, t.artist_credit AS artist, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+           FROM listens l JOIN tracks t ON t.id=l.track_id
+           WHERE t.album_id=? AND l.started_at>=? AND l.started_at<?
+           GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (album_id, a, b))]
+    cover = al["cover_big"] or al["cover"]
+    return {"id": al["id"], "name": al["name"], "artist": al["artist"], "covers": [cover] if cover else [],
+            "ms": sum(s["ms"] for s in songs), "plays": sum(s["plays"] for s in songs),
+            "albums": [], "songs": songs}
+
+
 def genre_detail(conn, tag_id, a, b):
     """One genre for the detail panel: up to 4 album covers, plays and time in the range
     (a song's full time counts, as in the ranking), and its albums and songs in the
@@ -256,7 +301,7 @@ def genre_detail(conn, tag_id, a, b):
             "albums": albums, "songs": songs}
 
 
-TOP = {"songs": top_tracks, "artists": top_artists, "genres": top_genres}
+TOP = {"songs": top_tracks, "albums": top_albums, "artists": top_artists, "genres": top_genres}
 
 
 # ------------------------------------------------------------- insights

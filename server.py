@@ -151,13 +151,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({
                     "summary": stats.summary(c, a, b),
                     "songs": stats.top_tracks(c, a, b, 3),
+                    "albums": stats.top_albums(c, a, b, 3),
                     "artists": stats.top_artists(c, a, b, 3),
                     "genres": stats.top_genres(c, a, b, 3),
                 })
             if path == "/api/insights":
                 a, b = self.range_args(q)
                 return self.send_json(stats.insights(conn(), a, b, q.get("bucket", ["auto"])[0]))
-            m = re.fullmatch(r"/api/top/(songs|artists|genres)", path)
+            m = re.fullmatch(r"/api/top/(songs|albums|artists|genres)", path)
             if m:
                 a, b = self.range_args(q)
                 limit = max(1, min(int(q.get("limit", ["100"])[0]), 500))
@@ -186,6 +187,11 @@ class Handler(BaseHTTPRequestHandler):
                 a, b = self.range_args(q)
                 d = stats.artist_detail(conn(), int(m.group(1)), a, b)
                 return self.send_json(d) if d else self.send_json({"error": "no such artist"}, 404)
+            m = re.fullmatch(r"/api/album/(\d+)", path)
+            if m:
+                a, b = self.range_args(q)
+                d = stats.album_detail(conn(), int(m.group(1)), a, b)
+                return self.send_json(d) if d else self.send_json({"error": "no such album"}, 404)
             m = re.fullmatch(r"/api/genre/(\d+)", path)
             if m:
                 a, b = self.range_args(q)

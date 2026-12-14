@@ -2,7 +2,7 @@
 
 Local listening stats for the Spotify desktop app on Windows. A tiny background
 program (**songCollector**) records what Spotify plays; the **SpotiStats** app shows
-your top songs, artists and genres ranked by time listened, plus insights, charts and
+your top songs, albums, artists and genres ranked by time listened, plus insights, charts and
 a history of every listen, for any time range. Everything stays on your PC.
 
 ## Requirements
@@ -65,8 +65,8 @@ album's cover, kept only if it shows the very same image as the one from Spotify
 edition's cover is never used). Albums Deezer doesn't have keep their 300x300 cover, and
 are never stretched past it.
 
-Click any song, artist or genre for its details, and any picture there to see it at full size. Artists and genres list their albums and
-songs ranked by time (Songs only, when none of the songs has album info).
+Click any song, album, artist or genre for its details, and any picture there to see it at full size. Artists and genres list their albums and
+songs ranked by time (Songs only, when none of the songs has album info); an album lists its songs.
 
 The work is split so the collector stays light and the app never waits on the network:
 
