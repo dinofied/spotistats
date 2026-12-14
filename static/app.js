@@ -939,10 +939,29 @@ let pendingSongs = 0;
 const NOTE_MS = 20 * 1000;
 let noteUntil = 0, lastStatus = null;
 
+/** Under a 99%-opaque loading screen (still plain grey to the eye) the page is drawn
+ *  for real, and the window's first-time GPU setup (100-230 ms frames on a 2560px
+ *  screen) happens there. Resolves once frames have run smoothly for a moment, or
+ *  after 1.5 s at most. */
+function settleUnderCover() {
+  $("#cover").classList.add("peek");
+  return new Promise((done) => {
+    const start = performance.now();
+    let last = start, calm = start;
+    const tick = (t) => {
+      if (t - last > 24) calm = t;
+      last = t;
+      if (t - calm > 250 || t - start > 1500) done(); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+/** Fade the loading screen into the app; resolves once it's gone. */
 function fadeStartCover() {
   const cover = $("#cover");
   cover.classList.remove("show");
-  setTimeout(() => { cover.hidden = true; }, 300);
+  return new Promise((done) => setTimeout(() => { cover.hidden = true; done(); }, 470));
 }
 
 function showProgress(label, done, total) {
@@ -1088,11 +1107,18 @@ $("#update").addEventListener("click", () => update({ manual: true }));
 setInterval(() => update(), AUTO_MS);
 setInterval(updateWhen, 30 * 1000);
 
-// Show the stats straight away; lookups never hold the app up.
+// Behind the loading screen: turn the genre answers the collector saved into genres
+// (no network, milliseconds), draw the stats, then fade in. Lookups never hold this up.
 (async () => {
-  try { dataVersion = (await api("/api/changes")).version; } catch {}
+  try {
+    const ch = await api("/api/changes");
+    if (ch.fetched) await api("/api/refresh", { method: "POST" });
+    dataVersion = ch.fetched ? (await api("/api/changes")).version : ch.version;
+  } catch {}
   updateWhen();
-  fadeStartCover();
-  render().then(() => requestAnimationFrame(warmDetail));
+  await render();
+  requestAnimationFrame(warmDetail);  // the details panel's own first-time setup, also out of sight
+  await settleUnderCover();
+  await fadeStartCover();
   pollStatus();
 })();

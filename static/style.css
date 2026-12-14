@@ -399,9 +399,13 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 /* ---------------------------------------------------------- loading cover */
 .cover {
   position: fixed; inset: 0; z-index: 50; background: var(--bg);
-  display: grid; place-items: center; opacity: 0; transition: opacity .28s ease;
+  display: grid; place-items: center; opacity: 0; transition: opacity .45s ease;
 }
 .cover.show { opacity: 1; }
+.cover.show.peek { opacity: .99; transition: none; }  /* lets the page underneath be drawn */
+.boot { display: flex; flex-direction: column; align-items: center; gap: 16px; margin-top: -4vh; }
+.boot-spin { width: 28px; height: 28px; border-width: 3px; }
+.boot-quip { font-size: 14px; color: var(--muted); letter-spacing: .01em; }
 .loading-inline {
   display: flex; align-items: center; justify-content: center; gap: 10px; padding: 80px 0;
   color: var(--muted); animation: fade-in .2s .25s both;  /* only visible if loading takes a moment */

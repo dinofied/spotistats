@@ -143,6 +143,7 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 | `%USERPROFILE%\.spotistats\spotistats.db` | your listening history (SQLite) |
 | `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify, artist pictures from Deezer |
 | `%USERPROFILE%\.spotistats\config.json` | settings (tag filters) |
+| `%USERPROFILE%\.spotistats\window.json` | where the app window was last closed (delete it to open maximized again) |
 | `%USERPROFILE%\.spotistats\songCollector.log` | collector log, if something seems off |
 
 ## Development
@@ -162,5 +163,6 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 | `portable.py` | export/import of all data as one .zip |
 | `spotify_history.py` | import of Spotify's own listening history download |
 | `server.py` / `app.py` | local web server (127.0.0.1 only) and the app window |
+| `winplace.py` | remembers the window's place, size and screen between launches |
 | `static/` | the interface (plain HTML/CSS/JS); `static/fonts/` holds the bundled Manrope font (SIL Open Font License, see `OFL.txt`) |
 | `build.ps1` | builds the two .exe files with PyInstaller |

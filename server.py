@@ -30,6 +30,20 @@ STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")  # Windows' registry may not know it
 _local = threading.local()
 TOKEN = secrets.token_urlsafe(32)  # new every launch; handed only to our own page
+# One is shown on the loading screen while the app gets ready.
+QUIPS = ['Tuning up your stats…',
+         'Rewinding the tape…',
+         'Flipping the record to side B…',
+         'Untangling the headphone cables…',
+         'Counting how often you played that one song…',
+         'Dusting off the vinyl…',
+         'Warming up the amps…',
+         'Asking the drummer to keep time…',
+         'Sorting your guilty pleasures…',
+         'Finding the beat…',
+         'Reading the liner notes…',
+         "Checking who's been on repeat…"]
+
 TOKEN_HEADER = "X-SpotiStats-Token"
 
 
@@ -88,8 +102,9 @@ class Handler(BaseHTTPRequestHandler):
         return ok
 
     def send_page(self):
-        """index.html with this launch's token filled in."""
-        data = (STATIC / "index.html").read_bytes().replace(b"{{TOKEN}}", TOKEN.encode())
+        """index.html with this launch's token and a loading-screen quip filled in."""
+        data = ((STATIC / "index.html").read_bytes().replace(b"{{TOKEN}}", TOKEN.encode())
+                .replace(b"{{QUIP}}", secrets.choice(QUIPS).encode("utf-8")))
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))

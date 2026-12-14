@@ -1,5 +1,6 @@
-"""SpotiStats app: on launch, turn the genre answers songCollector saved into
-genres (no network, well under a second), then show the stats.
+"""SpotiStats app. The window opens at once (where it was last time) on a loading
+screen; behind it the page turns the genre answers songCollector saved into
+genres (no network, well under a second), draws the stats, and fades in.
 
     pythonw app.py            open in its own window (pywebview)
     python  app.py --browser  open in the default browser instead
@@ -16,12 +17,26 @@ from pathlib import Path
 import db
 import enrich
 import server
+import winplace
 
 ICON = Path(__file__).parent / "static" / "icon.ico"
 
 
 BUSY = {"ok": False, "error": "another export/import is running"}
 COLLECTOR_MUTEX = "Local\\SpotiStatsSongCollector"  # songCollector holds it while it runs
+
+
+def theme_background():
+    """The app's background for the Windows theme (style.css --bg), so the window
+    shows that colour from its first moment instead of white."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            light = winreg.QueryValueEx(k, "AppsUseLightTheme")[0]
+    except OSError:
+        light = 1
+    return "#faf9f5" if light else "#262624"
 
 
 def ensure_collector():
@@ -96,25 +111,42 @@ def main():
     srv = server.start(cfg["port"])
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
 
-    try:
-        enrich.process_fetched()
-    except Exception:  # never keep the app from opening
-        logging.getLogger("app").exception("processing genre answers failed")
-
     if "--browser" not in sys.argv:
         try:
             import webview
 
             # Own taskbar identity, so Windows shows our icon instead of Python's.
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SpotiStats.App")
-            webview.create_window("SpotiStats", url, width=1240, height=860, min_size=(820, 560), maximized=True,
-                                  js_api=DialogApi())
+            place = winplace.load()  # where it was last time (None: first launch, or that screen is gone)
+            win = webview.create_window(
+                "SpotiStats", url, width=1240, height=860, min_size=(820, 560),
+                maximized=place["maximized"] if place else True,
+                x=0 if place else None, y=0 if place else None,  # a fixed start; the saved place goes on below
+                background_color=theme_background(), js_api=DialogApi())
+            # The page shows a loading screen and turns saved genre answers into genres itself.
+
+            def before_show(window):
+                if place:
+                    winplace.apply(window.native.Handle.ToInt64(), place)
+
+            def closing(window):
+                try:
+                    winplace.save(window.native.Handle.ToInt64())
+                except Exception:
+                    logging.getLogger("app").exception("couldn't save the window's place")
+
+            win.events.before_show += before_show
+            win.events.closing += closing
             webview.start(icon=str(ICON))
             srv.shutdown()
             return
         except Exception:
             logging.exception("window failed; falling back to the browser")
 
+    try:  # the browser fallback has no loading screen: finish genres first
+        enrich.process_fetched()
+    except Exception:
+        logging.getLogger("app").exception("processing genre answers failed")
     webbrowser.open(url)
     print(f"SpotiStats running at {url} (Ctrl+C to quit)")
     try:

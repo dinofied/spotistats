@@ -9,8 +9,10 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <!-- Plain cover over the first paint, faded away as soon as the app has loaded. -->
-  <div id="cover" class="cover show"></div>
+  <!-- Loading screen over the first paint, faded away once the stats are ready. -->
+  <div id="cover" class="cover show" role="status" aria-live="polite">
+    <div class="boot"><span class="spinner boot-spin"></span><div class="boot-quip">{{QUIP}}</div></div>
+  </div>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">
