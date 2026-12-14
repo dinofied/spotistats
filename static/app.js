@@ -129,10 +129,11 @@ function art(item, kind) {
   return `<div class="art placeholder${round}" style="background:linear-gradient(135deg,hsl(${h} 32% 46%),hsl(${(h + 40) % 360} 38% 34%))">${esc(initials(item.name))}</div>`;
 }
 
-/** Makes a row open the song or artist detail panel (click, or Enter when focused). */
+/** Makes a row open the song, artist or genre detail panel (click, or Enter when focused). */
 const trackAttrs = (id) => ` data-track="${Number(id)}" tabindex="0" role="button"`;
-const artistAttrs = (id) => ` data-artist="${Number(id)}" tabindex="0" role="button"`;
-const itemAttrs = (kind, id) => (kind === "songs" ? trackAttrs(id) : kind === "artists" ? artistAttrs(id) : "");
+const OPENS = { songs: "track", artists: "artist", genres: "genre" };  // list kind -> detail kind (data-*)
+const itemAttrs = (kind, id) => (OPENS[kind] ? ` data-${OPENS[kind]}="${Number(id)}" tabindex="0" role="button"` : "");
+const OPENABLE = "[data-track], [data-artist], [data-genre]";
 
 function emptyState(title, text) {
   return `<div class="empty-state"><h2>${esc(title)}</h2><div>${esc(text)}</div></div>`;
@@ -741,8 +742,8 @@ new ResizeObserver(layoutDetail).observe(mainEl);
 new ResizeObserver(layoutDetail).observe(topbarEl);
 
 function markSelected() {
-  view.querySelectorAll("[data-track], [data-artist]").forEach((r) => {
-    const kind = r.dataset.track ? "track" : "artist";
+  view.querySelectorAll(OPENABLE).forEach((r) => {
+    const kind = r.dataset.track ? "track" : r.dataset.artist ? "artist" : "genre";
     r.classList.toggle("selected", detail.id != null && detail.kind === kind && Number(r.dataset[kind]) === detail.id);
   });
 }
@@ -753,14 +754,17 @@ const trackDetailHtml = (d) => `<h2 class="detail-title">${esc(d.name)}</h2>
   <div class="detail-len">${songLength(d.duration_ms)}</div>
   <div class="detail-stats">${plural(d.plays, "play")} - ${fmtTime(d.ms)}</div>`;
 
-// Artist: name, picture, time and plays, then Albums / Songs. The list opens only once
-// one is picked, and scrolls; when it's longer than the room below, the picture shrinks
-// and everything moves up to give it more.
-const artistDetailHtml = (d) => `<h2 class="detail-title">${esc(d.name)}</h2>
-  ${art(d, "artists")}
+// Artist or genre: name, picture (a genre's is a mosaic of its top album covers), time
+// and plays, then Albums / Songs (Songs only when none of its songs has album info). The
+// list opens only once one is picked, and scrolls; when it's longer than the room below,
+// the picture shrinks and everything moves up to give it more.
+const LISTS = new Set(["artist", "genre"]);
+const hasAlbums = (d) => d.albums.some((a) => a.id != null);
+const listDetailHtml = (d, kind) => `<h2 class="detail-title">${esc(d.name)}</h2>
+  ${art(d, kind === "artist" ? "artists" : "genres").replace('class="art', 'class="art pic')}
   <div class="detail-stats">${fmtTime(d.ms)} - ${plural(d.plays, "play")}</div>
-  <div class="seg small detail-tabs" role="group" aria-label="Show the artist's">
-    <button data-tab="albums">Albums</button><button data-tab="songs">Songs</button></div>
+  <div class="seg small detail-tabs" role="group" aria-label="Show the ${kind}'s">
+    ${hasAlbums(d) ? `<button data-tab="albums">Albums</button>` : ""}<button data-tab="songs">Songs</button></div>
   <div class="detail-list" id="detail-list"></div>`;
 
 const detailRow = (i, name, it, cover) => `<div class="drow">
@@ -769,19 +773,22 @@ const detailRow = (i, name, it, cover) => `<div class="drow">
       <div class="dnums">${fmtTime(it.ms)} - ${plural(it.plays, "play")}</div></div>
   </div>`;
 
-function artistListHtml(d, tab) {
+// An artist's rows show the album with each song; a genre's, whose songs are by many
+// artists, show the artist with each song and album.
+function detailListHtml(d, tab, kind) {
+  const by = (name, artist) => (kind === "genre" && artist ? `${name} - ${artist}` : name);
   const rows = tab === "albums"
-    ? d.albums.map((a, i) => detailRow(i, a.name || "No album", a, art({ ...a, name: a.name || "?" }, "songs")))
-    : d.songs.map((s, i) => detailRow(i, s.album ? `${s.name} - ${s.album}` : s.name, s));
+    ? d.albums.map((a, i) => detailRow(i, a.name ? by(a.name, a.artist) : "No album", a, art({ ...a, name: a.name || "?" }, "songs")))
+    : d.songs.map((s, i) => detailRow(i, kind === "genre" ? by(s.name, s.artist) : s.album ? `${s.name} - ${s.album}` : s.name, s));
   return `<div class="detail-list-inner">${rows.join("") || `<div class="dempty">Nothing in this period</div>`}</div>`;
 }
 
-const PIC_FULL = 220, PIC_SMALL = 112;  // artist picture, and how small it gets for a long list
+const PIC_FULL = 220, PIC_SMALL = 112;  // artist/genre picture, and how small it gets for a long list
 const detailCard = $(".detail-card"), detailInner = $(".detail-inner");
 
-/** Show (or re-fit) the artist's album or song list: as tall as its rows, up to the
- *  room left. If the rows don't fit, the picture shrinks so more of them show. */
-function showArtistList(tab, { animate = true } = {}) {
+/** Show (or re-fit) the artist's or genre's album or song list: as tall as its rows, up
+ *  to the room left. If the rows don't fit, the picture shrinks so more of them show. */
+function showDetailList(tab, { animate = true } = {}) {
   const seg = detailBody.querySelector(".detail-tabs"), list = $("#detail-list");
   if (!seg || !list) return;
   const btn = seg.querySelector(`[data-tab="${tab}"]`);
@@ -789,15 +796,15 @@ function showArtistList(tab, { animate = true } = {}) {
   else { seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn)); placePill(seg, false); }
   const from = list.offsetHeight;
   if (list.dataset.tab !== tab || !animate) {
-    list.innerHTML = artistListHtml(detail.data, tab);
+    list.innerHTML = detailListHtml(detail.data, tab, detail.kind);
     list.dataset.tab = tab;
     if (animate) list.firstElementChild.classList.add("fade-in");
   }
-  fitArtistList(animate, from);
+  fitDetailList(animate, from);
 }
 
-function fitArtistList(animate, from) {
-  const list = $("#detail-list"), pic = detailBody.querySelector(".art.round");
+function fitDetailList(animate, from) {
+  const list = $("#detail-list"), pic = detailBody.querySelector(".art.pic");
   if (!list?.firstElementChild) return;
   if (!animate) detailCard.classList.add("no-anim");
   const cs = getComputedStyle(detailInner);
@@ -824,14 +831,14 @@ let lastRoom = 0;
 new ResizeObserver(() => {
   if (detailInner.clientHeight === lastRoom) return;
   lastRoom = detailInner.clientHeight;
-  if (detail.kind === "artist" && detail.tab) fitArtistList(false);
+  if (LISTS.has(detail.kind) && detail.tab) fitDetailList(false);
 }).observe(detailInner);
 
 detailBody.addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
-  if (!b || detail.kind !== "artist" || b.dataset.tab === detail.tab) return;
+  if (!b || !LISTS.has(detail.kind) || b.dataset.tab === detail.tab) return;
   detail.tab = b.dataset.tab;
-  showArtistList(detail.tab);
+  showDetailList(detail.tab);
 });
 
 async function showDetail(kind, id, { refresh = false } = {}) {
@@ -846,13 +853,14 @@ async function showDetail(kind, id, { refresh = false } = {}) {
   const opening = detail.id == null;
   const key = JSON.stringify(d);
   if (same && key === detail.key) return;  // nothing new: leave the picture in place
-  if (!same) detail.tab = null;  // a newly picked artist starts without a list
+  if (!same) detail.tab = null;  // a newly picked artist or genre starts without a list
+  if (detail.tab === "albums" && !hasAlbums(d)) detail.tab = null;  // new range: no albums any more
   Object.assign(detail, { kind, id, key, data: d });
   if (!detail.tab) detailCard.classList.remove("compact");
-  const html = kind === "artist" ? artistDetailHtml(d) : trackDetailHtml(d);
+  const html = LISTS.has(kind) ? listDetailHtml(d, kind) : trackDetailHtml(d);
   detailBody.innerHTML = html.replace(' loading="lazy"', "");  // already loaded; lazy would wait for the slide
   markLoaded(detailBody);
-  if (kind === "artist" && detail.tab) showArtistList(detail.tab, { animate: false });  // new range: same list
+  if (LISTS.has(kind) && detail.tab) showDetailList(detail.tab, { animate: false });  // new range: same list
   if (swap) { detailBody.classList.remove("swap"); void detailBody.offsetWidth; detailBody.classList.add("swap"); }
   if (opening) {
     layoutDetail();
@@ -862,12 +870,16 @@ async function showDetail(kind, id, { refresh = false } = {}) {
   markSelected();
 }
 
-/** Load and decode a song's cover before it is shown (at most 400ms, then go anyway). */
+/** Load and decode the picture (a genre's: up to 4 covers) before it is shown (at most
+ *  400ms, then go anyway). */
 function readyCover(d) {
   if (!d.covers?.length) return;
-  const img = new Image();
-  img.src = `/covers/${d.covers[0]}`;  // same URL as art() renders, so the page reuses it
-  return Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+  const all = d.covers.slice(0, 4).map((c) => {
+    const img = new Image();
+    img.src = `/covers/${c}`;  // same URL as art() renders, so the page reuses it
+    return img.decode().catch(() => {});
+  });
+  return Promise.race([Promise.all(all), new Promise((r) => setTimeout(r, 400))]);
 }
 
 /** The first time the window draws the details sliding in and the cover's soft shadow,
@@ -879,7 +891,7 @@ function warmDetail() {
   box.className = "detail warm";
   box.setAttribute("aria-hidden", "true");
   box.innerHTML = `<div class="detail-inner"><div class="detail-card"><div class="detail-body">
-    <h2 class="detail-title">&nbsp;</h2><div class="art placeholder"></div><div class="art placeholder round"></div>
+    <h2 class="detail-title">&nbsp;</h2><div class="art placeholder"></div><div class="art placeholder round pic"></div>
     </div></div></div>`;
   appEl.append(box);
   requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add("in")));
@@ -902,13 +914,15 @@ $("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[
 view.addEventListener("click", (e) => {
   const b = e.target.closest("[data-go]");
   if (b) return go(b.dataset.go);
-  const t = e.target.closest("[data-track], [data-artist]");
+  const t = e.target.closest(OPENABLE);
   if (t) openDetailFor(t);
 });
-const openDetailFor = (el) => (el.dataset.track
-  ? showDetail("track", Number(el.dataset.track)) : showDetail("artist", Number(el.dataset.artist)));
+const openDetailFor = (el) => {
+  const kind = el.dataset.track ? "track" : el.dataset.artist ? "artist" : "genre";
+  showDetail(kind, Number(el.dataset[kind]));
+};
 view.addEventListener("keydown", (e) => {
-  const t = e.target.closest?.("[data-track], [data-artist]");
+  const t = e.target.closest?.(OPENABLE);
   if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openDetailFor(t); }
 });
 document.querySelector(".seg").addEventListener("click", (e) => {

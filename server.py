@@ -166,6 +166,11 @@ class Handler(BaseHTTPRequestHandler):
                 a, b = self.range_args(q)
                 d = stats.artist_detail(conn(), int(m.group(1)), a, b)
                 return self.send_json(d) if d else self.send_json({"error": "no such artist"}, 404)
+            m = re.fullmatch(r"/api/genre/(\d+)", path)
+            if m:
+                a, b = self.range_args(q)
+                d = stats.genre_detail(conn(), int(m.group(1)), a, b)
+                return self.send_json(d) if d else self.send_json({"error": "no such genre"}, 404)
             m = re.fullmatch(r"/api/track/(\d+)", path)
             if m:
                 a, b = self.range_args(q)

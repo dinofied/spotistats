@@ -55,8 +55,12 @@ Apple and Deezer cover small artists MusicBrainz doesn't know.
 
 **Artist pictures** come from Deezer too. Windows only gets the album cover from Spotify,
 so the collector looks each artist up on Deezer once (most-listened first, 1 request a
-second) and saves the picture. Artists Deezer has no picture for show their initials and
-are asked again after 30 days.
+second) and saves the picture. Where Deezer has no photo (or only one of the artist's
+album covers), the artist shows the cover of the album of theirs you've listened to most,
+and Deezer is asked again after 30 days.
+
+Click any song, artist or genre for its details. Artists and genres list their albums and
+songs ranked by time (Songs only, when none of the songs has album info).
 
 The work is split so the collector stays light and the app never waits on the network:
 
