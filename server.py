@@ -3,6 +3,8 @@
 Listens on 127.0.0.1 only, so nothing outside this PC can reach it. Websites
 open in a browser on this PC can still send requests here, so:
   - requests must be addressed to 127.0.0.1/localhost (blocks DNS rebinding);
+  - requests a browser marks as coming from another site are refused, pictures
+    and the page included (so a site can't tell the app is installed);
   - every /api call must carry TOKEN, a secret made at each launch that only
     our own page receives (blocks forms and scripts on other sites);
   - nothing here takes a file path: export/import to a chosen file runs from
@@ -90,11 +92,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def end_headers(self):
+        # Every answer, pictures and the page included: browsers must not hand it to
+        # another site's page (the backup for browsers that don't send Sec-Fetch-Site).
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        super().end_headers()
+
     def allowed(self, path, q):
         """Refuse (403) requests from other websites. True if the request may go on."""
         port = self.server.server_address[1]
         host = (self.headers.get("Host") or "").lower()
         ok = host in (f"127.0.0.1:{port}", f"localhost:{port}")
+        # Browsers say where a request comes from. Only our own page ("same-origin") or
+        # opening the app directly ("none") may use anything here, pictures included:
+        # otherwise any site could load /covers/album-1.png to see that SpotiStats is
+        # installed and count the pictures. Tools that don't send it (curl) aren't websites.
+        if (self.headers.get("Sec-Fetch-Site") or "none").lower() not in ("same-origin", "none"):
+            ok = False
         if ok and path.startswith("/api/"):
             # a header for fetch(); the query only for the plain download link
             sent = self.headers.get(TOKEN_HEADER) or (q.get("token", [""])[0] if path == "/api/export/download" else "")

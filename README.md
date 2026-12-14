@@ -140,7 +140,9 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 - **The app's web server only answers your own app.** It listens on 127.0.0.1 only, so
   other computers can't reach it. Websites you visit can't use it either: every request
   must be addressed to 127.0.0.1/localhost and carry a secret that is new at each launch
-  and only the app's own page receives.
+  and only the app's own page receives. Requests a browser marks as coming from another
+  site are refused outright, pictures included, so a site can't even tell SpotiStats is
+  installed.
 - **Names can't become code.** Song, artist and album names come from Spotify, so anyone
   can write them; the app always shows them as plain text, and the page only runs its own
   script file (a Content-Security-Policy), so a name made to look like code never runs.
