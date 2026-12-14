@@ -678,18 +678,50 @@ const songLength = (ms) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-/** Size and place the details: the column takes whatever the list doesn't need (at
- *  least 280px), and the card is centered between the list's right edge and the
- *  screen's, which differ from the column's edges by the page margin and the scrollbar. */
-const PAGE_W = 880;  // .view max-width (box-sizing: border-box, so its padding is inside)
+/** Size and place everything for the details, so the three gaps are equal:
+ *  sidebar | gap | list | gap | details | gap | screen edge.
+ *  The list keeps its usual width (it shrinks only on small screens), and it stays
+ *  centered in the page column, so only that column's width (in px, so it animates)
+ *  decides where the list ends up. */
+const VIEW_W = 880, VIEW_PAD = 36, COMPACT_PAD = 16;  // .view: max-width, padding (border-box)
+const COMPACT_W = 600;   // style.css: @container page (max-width: 600px)
+const LIST_W = VIEW_W - 2 * VIEW_PAD, LIST_MIN = 660, CARD_W = 340, CARD_MIN = 200;
 const mainEl = $("main"), topbarEl = $(".topbar");
-function layoutDetail() {
-  const gutters = mainEl.offsetWidth - mainEl.clientWidth;  // scrollbar space, on both edges
-  appEl.style.setProperty("--detail-w", `${Math.max(280, mainEl.clientWidth - PAGE_W)}px`);
-  const pad = parseFloat(getComputedStyle(view).paddingRight) || 0;
-  appEl.style.setProperty("--detail-shift", `${(gutters / 2 - pad) / 2}px`);
-  appEl.style.setProperty("--topbar-h", `${topbarEl.offsetHeight}px`);
+let lastMainW = 0;
+
+function planDetail(total, gutter, pad) {
+  // total: main's full width (the sidebar's edge to the screen's); gutter: scrollbar space per side
+  let g = (total - LIST_W - CARD_W) / 3;
+  if (g >= gutter + pad) {  // room for everything at full size
+    return { g, list: LIST_W, card: CARD_W, page: VIEW_W + 2 * (g - gutter - pad) };
+  }
+  g = gutter + pad;  // tight: smallest gaps the page margin allows; list and card share the rest
+  const room = total - 3 * g;
+  const card = Math.max(CARD_MIN, Math.min(CARD_W, room - LIST_MIN));  // the list keeps room for names first
+  return { g, list: room - card, card, page: room - card + 2 * pad };
 }
+
+function layoutDetail() {
+  const total = mainEl.offsetWidth, inner = mainEl.clientWidth;
+  const gutter = (total - inner) / 2;  // scrollbar-gutter: both edges
+  let p = planDetail(total, gutter, VIEW_PAD);
+  if (p.page <= COMPACT_W) {  // the page compacts (smaller margins) at this width
+    const q = planDetail(total, gutter, COMPACT_PAD);
+    if (q.page <= COMPACT_W) p = q;
+  }
+  const set = (k, v) => appEl.style.setProperty(k, `${Math.round(v * 10) / 10}px`);
+  const resized = total !== lastMainW;
+  if (resized) mainEl.classList.add("no-anim");  // follow window resizes at once; only open/close glide
+  set("--page-closed", inner);
+  set("--page-open", p.page);
+  set("--detail-w", inner - p.page);
+  set("--card-w", p.card);
+  set("--card-x", 2 * p.g + p.list - (gutter + p.page));  // card's left edge, inside the details column
+  set("--x-off", Math.min(34, p.g - 6));  // the x sits in the gap right of the card, never past the screen edge
+  set("--topbar-h", topbarEl.offsetHeight);
+  if (resized) { lastMainW = total; void mainEl.offsetWidth; mainEl.classList.remove("no-anim"); }
+}
+layoutDetail();
 new ResizeObserver(layoutDetail).observe(mainEl);
 new ResizeObserver(layoutDetail).observe(topbarEl);
 new ResizeObserver(layoutDetail).observe(view);
