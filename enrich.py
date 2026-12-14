@@ -162,6 +162,9 @@ def blocked_left():
     return max([0.0, *waits])
 
 
+JSON_MAX_BYTES = 5_000_000  # the services' answers are a few KB; never read more than this
+
+
 def get_json(url, limiter, slow_codes=(429, 503)):
     """One request, in the service's queue. A refusal raises RateLimited at once
     (the caller requeues); brief server/network hiccups get two quick retries."""
@@ -172,7 +175,10 @@ def get_json(url, limiter, slow_codes=(429, 503)):
                                                    "Accept-Language": "en"})  # Deezer localizes genre names
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+                raw = resp.read(JSON_MAX_BYTES + 1)
+            if len(raw) > JSON_MAX_BYTES:
+                raise LookupError_(f"oversized answer from {host}")
+            data = json.loads(raw.decode("utf-8"))
             limiter.succeeded()
             return data
         except urllib.error.HTTPError as e:
@@ -509,7 +515,10 @@ def is_album_cover(conn, artist_id, deezer_id, url):
 
 
 def get_image(url, limiter):
-    """Downloads one JPEG/PNG (in the limiter's queue). Returns (bytes, ext) or None."""
+    """Downloads one JPEG/PNG (in the limiter's queue) from Deezer's image server.
+    Returns (bytes, ext) or None."""
+    if not url or not PICTURE_HOSTS.match(url):
+        return None  # only ever download from Deezer's image server
     host = urllib.parse.urlsplit(url).netloc
     limiter.wait()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})

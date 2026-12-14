@@ -14,6 +14,7 @@ import logging
 import mimetypes
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 from contextlib import closing
@@ -45,6 +46,8 @@ QUIPS = ['Tuning up your stats…',
          "Checking who's been on repeat…"]
 
 TOKEN_HEADER = "X-SpotiStats-Token"
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
+       "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def conn():
@@ -110,6 +113,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
+        # Only our own script and pictures may load, and the page talks only to this
+        # server: if a song or artist name ever got into the page as code, it couldn't run.
+        self.send_header("Content-Security-Policy", CSP)
         self.end_headers()
         self.wfile.write(data)
 
@@ -140,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/top/(songs|artists|genres)", path)
             if m:
                 a, b = self.range_args(q)
-                limit = min(int(q.get("limit", ["100"])[0]), 500)
+                limit = max(1, min(int(q.get("limit", ["100"])[0]), 500))
                 offset = max(int(q.get("offset", ["0"])[0]), 0)
                 c = conn()
                 return self.send_json({
@@ -178,14 +184,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(d) if d else self.send_json({"error": "no such song"}, 404)
             if path == "/api/history":
                 a, b = self.range_args(q)
-                limit = min(int(q.get("limit", ["100"])[0]), 500)
+                limit = max(1, min(int(q.get("limit", ["100"])[0]), 500))
                 offset = max(int(q.get("offset", ["0"])[0]), 0)
                 return self.send_json({"items": stats.history(conn(), a, b, limit, offset)})
             if path == "/api/export/download":  # browser fallback: plain download
-                tmp = Path(tempfile.mkdtemp()) / portable.default_filename()
-                portable.export_archive(tmp)
-                data = tmp.read_bytes()
-                tmp.unlink()
+                with tempfile.TemporaryDirectory() as folder:
+                    tmp = Path(folder) / portable.default_filename()
+                    portable.export_archive(tmp)
+                    data = tmp.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Disposition", f'attachment; filename="{tmp.name}"')
@@ -242,11 +248,11 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     return portable.import_file(p)
                 finally:
-                    Path(p).unlink(missing_ok=True)
+                    shutil.rmtree(Path(p).parent, ignore_errors=True)
 
             ok = portable.start_job("import", import_then_delete, str(tmp))
             if not ok:
-                tmp.unlink(missing_ok=True)
+                shutil.rmtree(tmp.parent, ignore_errors=True)
             return self.send_json({"ok": ok} if ok else {"error": "another export/import is running"}, 200 if ok else 409)
         if path == "/api/settings":
             try:

@@ -352,7 +352,10 @@ async def save_cover(session, tracker):
     buf = Buffer(size)
     await _ask(stream.read_async(buf, size, InputStreamOptions.READ_AHEAD))
     data = bytes(buf)
-    ext = "png" if data[:4] == b"\x89PNG" else "jpg"
+    ext = db.image_ext(data)
+    if ext is None:  # not a PNG/JPEG, or absurdly big: keep no cover rather than a strange file
+        tracker.cover_pending = False
+        return
     name = f"album-{album_id}.{ext}"
     (db.COVERS_DIR / name).write_bytes(data)
     tracker.conn.execute("UPDATE albums SET cover=? WHERE id=?", (name, album_id))

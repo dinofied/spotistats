@@ -416,7 +416,7 @@ async function renderInsights(token) {
     return;
   }
   // "7 days 20 hours 32 minutes": whole units only, empty ones left out.
-  const totalMin = Math.floor(d.total_ms / 60000);
+  const totalMin = Math.round(d.total_ms / 60000);  // rounded, like every other time shown
   const parts = [[Math.floor(totalMin / 1440), "day"], [Math.floor(totalMin / 60) % 24, "hour"], [totalMin % 60, "minute"]]
     .filter(([n]) => n > 0)
     .map(([n, unit]) => `<span class="hero-part">${n.toLocaleString()}<span class="hero-unit">${n === 1 ? unit : unit + "s"}</span></span>`);

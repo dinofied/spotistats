@@ -186,8 +186,9 @@ def import_archive(source, conn=None):
                     blob = z.read(al["cover"])
                 except KeyError:
                     blob = None
-                if blob:
-                    name = f"album-{alid}{Path(al['cover']).suffix.lower()}"
+                ext = db.image_ext(blob)  # a real PNG/JPEG, whatever the file name says
+                if ext:
+                    name = f"album-{alid}.{ext}"
                     (db.COVERS_DIR / name).write_bytes(blob)
                     written.append(db.COVERS_DIR / name)
                     conn.execute("UPDATE albums SET cover=? WHERE id=?", (name, alid))

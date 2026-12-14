@@ -15,6 +15,18 @@ DATA_DIR = Path(os.environ.get("SPOTISTATS_HOME", Path.home() / ".spotistats"))
 DB_PATH = DATA_DIR / "spotistats.db"
 COVERS_DIR = DATA_DIR / "covers"
 COVER_TYPES = (".jpg", ".jpeg", ".png")  # the only files covers/ may hold or serve
+COVER_MAX_BYTES = 5_000_000  # a cover bigger than this isn't saved
+
+
+def image_ext(data):
+    """'png' or 'jpg' if the bytes are a PNG/JPEG image of a sane size, else None."""
+    if not data or len(data) > COVER_MAX_BYTES:
+        return None
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    return None
 CONFIG_PATH = DATA_DIR / "config.json"
 
 DEFAULT_CONFIG = {

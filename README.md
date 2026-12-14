@@ -141,6 +141,12 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
   other computers can't reach it. Websites you visit can't use it either: every request
   must be addressed to 127.0.0.1/localhost and carry a secret that is new at each launch
   and only the app's own page receives.
+- **Names can't become code.** Song, artist and album names come from Spotify, so anyone
+  can write them; the app always shows them as plain text, and the page only runs its own
+  script file (a Content-Security-Policy), so a name made to look like code never runs.
+- **Only pictures are saved as pictures.** Covers and photos are kept only if they really
+  are a PNG or JPEG under 5 MB, and pictures are only ever downloaded from Deezer's own
+  image server.
 - **Only you pick files.** Export and import to a file go through the app window's own
   file dialog; no request to the server can name a file on your PC.
 - **Packages are pinned** to exact versions in `requirements.txt`, so installing or
