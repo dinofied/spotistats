@@ -436,17 +436,29 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   display: flex; flex-direction: column; max-height: 100%;
 }
 .detail-card.no-anim, .detail-card.no-anim * { transition: none !important; }
-/* app.js warmDetail: an invisible copy played once after launch, so the GPU is ready. */
-.detail.warm { position: fixed; top: 0; right: 0; width: var(--detail-w); opacity: .01; pointer-events: none; z-index: -1; }
-.detail.warm.in .detail-inner { opacity: 1; transform: none; }
 .detail-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; min-height: 0; }
 .detail-inner { contain: strict; }  /* changes inside never re-lay out the page */
 /* Artist (round) or genre (mosaic) picture, smaller while a long list needs the room. */
 .detail-body .art.pic { width: 220px; max-width: 100%; flex: none;
   transition: width .45s cubic-bezier(.3,.7,.2,1), font-size .45s ease; }
 .detail-body .art.round { border-radius: 50%; }
-.detail-card.compact .detail-body .art.pic { width: 112px; font-size: 36px; }
+.detail-body .art.pic { width: var(--pic, 220px); font-size: calc(var(--pic, 220px) * .29); }  /* --pic: set by fitDetailList */
 .detail-tabs { margin-top: 14px; flex: none; }
+.detail-body .art:has(img) { cursor: zoom-in; }
+
+/* A cover shown large over the page (click a picture in the details). */
+.lightbox {
+  position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; cursor: zoom-out;
+  background: color-mix(in srgb, var(--bg) 45%, transparent); backdrop-filter: blur(16px) saturate(1.15);
+  opacity: 0; transition: opacity .22s ease;
+}
+.lightbox.open { opacity: 1; }
+.lightbox .art {
+  width: min(80vmin, 640px); border-radius: 18px; box-shadow: 0 24px 70px rgba(0, 0, 0, .45);
+  transform: scale(.94); transition: transform .26s cubic-bezier(.3,.7,.2,1);
+}
+.lightbox .art.round { border-radius: 50%; }
+.lightbox.open .art { transform: none; }
 .detail-list { align-self: stretch; height: 0; min-height: 0; margin-top: 12px; text-align: left;
   overflow: hidden; overscroll-behavior: contain; scrollbar-width: thin;
   transition: height .45s cubic-bezier(.3,.7,.2,1); }
@@ -490,7 +502,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   .summary, .tiles { grid-template-columns: repeat(2, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  main, .detail-inner, .detail-list, .detail-body .art.pic { transition: none; }
+  main, .detail-inner, .detail-list, .detail-body .art.pic, .lightbox, .lightbox .art { transition: none; }
   .detail-body.swap { animation: none; }
 }
 

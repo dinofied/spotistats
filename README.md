@@ -59,7 +59,7 @@ second) and saves the picture. Where Deezer has no photo (or only one of the art
 album covers), the artist shows the cover of the album of theirs you've listened to most,
 and Deezer is asked again after 30 days.
 
-Click any song, artist or genre for its details. Artists and genres list their albums and
+Click any song, artist or genre for its details, and any picture there to see it large. Artists and genres list their albums and
 songs ranked by time (Songs only, when none of the songs has album info).
 
 The work is split so the collector stays light and the app never waits on the network:
@@ -148,6 +148,7 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 | `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify, artist pictures from Deezer |
 | `%USERPROFILE%\.spotistats\config.json` | settings (tag filters) |
 | `%USERPROFILE%\.spotistats\window.json` | where the app window was last closed (delete it to open maximized again) |
+| `%USERPROFILE%\.spotistats\webview\` | the app window's own cache (compiled graphics, the time range you picked); safe to delete |
 | `%USERPROFILE%\.spotistats\songCollector.log` | collector log, if something seems off |
 
 ## Development

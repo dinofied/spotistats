@@ -11,6 +11,7 @@ const view = $("#view");
 function loadState() {
   const s = { view: "home", range: "30d", from: "", to: "" };
   try { Object.assign(s, JSON.parse(localStorage.getItem("spotistats") || "{}")); } catch {}
+  s.view = "home";  // the app always opens on Home; the time range and sort are remembered
   // Custom ranges used to be whole months ("2026-09"): turn them into days.
   if (/^\d{4}-\d{2}$/.test(s.from)) s.from += "-01";
   if (/^\d{4}-\d{2}$/.test(s.to)) {
@@ -783,7 +784,9 @@ function detailListHtml(d, tab, kind) {
   return `<div class="detail-list-inner">${rows.join("") || `<div class="dempty">Nothing in this period</div>`}</div>`;
 }
 
-const PIC_FULL = 220, PIC_SMALL = 112;  // artist/genre picture, and how small it gets for a long list
+// Artist/genre picture: full size, the smallest it may get, and how many list rows it
+// makes room for (shrinking only as much as needed for those, never more).
+const PIC_FULL = 220, PIC_SMALL = 112, LIST_ROWS = 5;
 const detailCard = $(".detail-card"), detailInner = $(".detail-inner");
 
 /** Show (or re-fit) the artist's or genre's album or song list: as tall as its rows, up
@@ -812,9 +815,11 @@ function fitDetailList(animate, from) {
   const natural = list.firstElementChild.offsetHeight;
   const picNow = pic ? pic.offsetHeight : 0, picFull = Math.min(PIC_FULL, detailCard.clientWidth);
   const others = detailCard.offsetHeight - list.offsetHeight - picNow;  // everything but list and picture
-  const compact = others + picFull + natural > room;
-  const target = Math.max(0, Math.min(natural, room - others - (compact ? PIC_SMALL : picFull)));
-  detailCard.classList.toggle("compact", compact);
+  const rowH = list.querySelector(".drow")?.offsetHeight || 48;
+  const want = Math.min(natural, rowH * LIST_ROWS);  // the list shows at least this much
+  const size = Math.round(Math.max(Math.min(PIC_SMALL, picFull), Math.min(picFull, room - others - want)));
+  const target = Math.max(0, Math.min(natural, room - others - size));
+  detailCard.style.setProperty("--pic", `${size}px`);
   list.classList.toggle("scrolls", natural > target + 1);
   const start = animate ? (from ?? list.offsetHeight) : target;
   if (Math.abs(start - target) > 1) {  // no scrollbar while the height changes
@@ -856,7 +861,7 @@ async function showDetail(kind, id, { refresh = false } = {}) {
   if (!same) detail.tab = null;  // a newly picked artist or genre starts without a list
   if (detail.tab === "albums" && !hasAlbums(d)) detail.tab = null;  // new range: no albums any more
   Object.assign(detail, { kind, id, key, data: d });
-  if (!detail.tab) detailCard.classList.remove("compact");
+  if (!detail.tab) detailCard.style.removeProperty("--pic");
   const html = LISTS.has(kind) ? listDetailHtml(d, kind) : trackDetailHtml(d);
   detailBody.innerHTML = html.replace(' loading="lazy"', "");  // already loaded; lazy would wait for the slide
   markLoaded(detailBody);
@@ -882,22 +887,6 @@ function readyCover(d) {
   return Promise.race([Promise.all(all), new Promise((r) => setTimeout(r, 400))]);
 }
 
-/** The first time the window draws the details sliding in and the cover's soft shadow,
- *  the GPU sets them up (30-40 ms each on a large screen), which froze the first song or
- *  artist opened for a moment. So once, right after launch, an invisible copy of the
- *  panel (same size, cover, round picture and fade) plays at the screen's edge. */
-function warmDetail() {
-  const box = document.createElement("div");
-  box.className = "detail warm";
-  box.setAttribute("aria-hidden", "true");
-  box.innerHTML = `<div class="detail-inner"><div class="detail-card"><div class="detail-body">
-    <h2 class="detail-title">&nbsp;</h2><div class="art placeholder"></div><div class="art placeholder round pic"></div>
-    </div></div></div>`;
-  appEl.append(box);
-  requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add("in")));
-  setTimeout(() => box.remove(), 700);
-}
-
 function closeDetail() {
   if (detail.id == null) return;
   detail.id = null; detail.tab = null; detail.token++;
@@ -906,7 +895,38 @@ function closeDetail() {
   markSelected();
 }
 $("#detail-close").addEventListener("click", closeDetail);
-addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetail(); });
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (lightbox.classList.contains("open")) closeLightbox(); else closeDetail();
+});
+
+// A cover or picture in the details (the big one, or an album in the list): click it to
+// see it large over a blurred, see-through page. A click anywhere (or Esc) goes back.
+const lightbox = document.createElement("div");
+lightbox.className = "lightbox";
+lightbox.hidden = true;
+lightbox.setAttribute("role", "dialog");
+lightbox.setAttribute("aria-label", "Cover");
+document.body.append(lightbox);
+function openLightbox(art) {
+  const big = art.cloneNode(true);
+  big.className = art.className.replace(/\bpic\b/, "").trim();
+  big.querySelectorAll("img").forEach((i) => { i.removeAttribute("loading"); i.classList.add("loaded"); });
+  lightbox.replaceChildren(big);
+  lightbox.hidden = false;
+  void lightbox.offsetWidth;
+  lightbox.classList.add("open");
+}
+function closeLightbox() {
+  lightbox.classList.remove("open");
+  clearTimeout(lightbox.hideLater);
+  lightbox.hideLater = setTimeout(() => { if (!lightbox.classList.contains("open")) { lightbox.hidden = true; lightbox.replaceChildren(); } }, 260);
+}
+lightbox.addEventListener("click", closeLightbox);
+detailBody.addEventListener("click", (e) => {
+  const a = e.target.closest(".art");
+  if (a && a.querySelector("img")) openLightbox(a);
+});
 
 function go(v) { closeDetail(); state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true }); }
 
@@ -1131,7 +1151,6 @@ setInterval(updateWhen, 30 * 1000);
   } catch {}
   updateWhen();
   await render();
-  requestAnimationFrame(warmDetail);  // the details panel's own first-time setup, also out of sight
   await settleUnderCover();
   await fadeStartCover();
   pollStatus();

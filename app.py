@@ -137,7 +137,10 @@ def main():
 
             win.events.before_show += before_show
             win.events.closing += closing
-            webview.start(icon=str(ICON))
+            # Edge's own data (its compiled GPU shaders, the page's remembered view) in a folder
+            # that is kept: in private mode it was thrown away on every exit, so each launch
+            # recompiled the shaders, freezing the first visit to a page for ~85-100 ms.
+            webview.start(icon=str(ICON), private_mode=False, storage_path=str(db.DATA_DIR / "webview"))
             srv.shutdown()
             return
         except Exception:
