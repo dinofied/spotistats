@@ -187,6 +187,17 @@ def track_detail(conn, track_id, a, b):
     return d
 
 
+def _with_covers(rows):
+    """Rows as dicts, each song's album cover moved into a covers list (as the lists have)."""
+    out = []
+    for r in rows:
+        d = dict(r)
+        cover = d.pop("cover")
+        d["covers"] = [cover] if cover else []
+        out.append(d)
+    return out
+
+
 def artist_detail(conn, artist_id, a, b):
     """One artist for the detail panel: picture, plays and time in the range, and
     their albums and songs in the range, each ranked by time. None if no such artist."""
@@ -194,11 +205,11 @@ def artist_detail(conn, artist_id, a, b):
                       (artist_id,)).fetchone()
     if ar is None:
         return None
-    songs = [dict(r) for r in conn.execute(
-        """SELECT t.id, t.title AS name, al.title AS album, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
+    songs = _with_covers(conn.execute(
+        """SELECT t.id, t.title AS name, al.title AS album, al.cover, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
            FROM listens l JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
            WHERE t.artist_id=? AND l.started_at>=? AND l.started_at<?
-           GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (artist_id, a, b))]
+           GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (artist_id, a, b)))
     albums = []
     for r in conn.execute(
         """SELECT al.id, al.title AS name, al.cover, SUM(l.ms_listened) AS ms, COUNT(*) AS plays
@@ -220,13 +231,13 @@ def genre_detail(conn, tag_id, a, b):
     g = conn.execute("SELECT id, name FROM tags WHERE id=?", (tag_id,)).fetchone()
     if g is None:
         return None
-    songs = [dict(r) for r in conn.execute(
-        """SELECT t.id, t.title AS name, t.artist_credit AS artist, al.title AS album,
+    songs = _with_covers(conn.execute(
+        """SELECT t.id, t.title AS name, t.artist_credit AS artist, al.title AS album, al.cover,
                   SUM(l.ms_listened) AS ms, COUNT(*) AS plays
            FROM listens l JOIN track_tags tt ON tt.track_id=l.track_id AND tt.tag_id=?
            JOIN tracks t ON t.id=l.track_id LEFT JOIN albums al ON al.id=t.album_id
            WHERE l.started_at>=? AND l.started_at<?
-           GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (tag_id, a, b))]
+           GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (tag_id, a, b)))
     albums = []
     for r in conn.execute(
         """SELECT al.id, al.title AS name, ar.name AS artist, al.cover, SUM(l.ms_listened) AS ms, COUNT(*) AS plays

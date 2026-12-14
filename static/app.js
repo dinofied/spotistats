@@ -780,7 +780,8 @@ function detailListHtml(d, tab, kind) {
   const by = (name, artist) => (kind === "genre" && artist ? `${name} - ${artist}` : name);
   const rows = tab === "albums"
     ? d.albums.map((a, i) => detailRow(i, a.name ? by(a.name, a.artist) : "No album", a, art({ ...a, name: a.name || "?" }, "songs")))
-    : d.songs.map((s, i) => detailRow(i, kind === "genre" ? by(s.name, s.artist) : s.album ? `${s.name} - ${s.album}` : s.name, s));
+    : d.songs.map((s, i) => detailRow(i, kind === "genre" ? by(s.name, s.artist) : s.album ? `${s.name} - ${s.album}` : s.name, s,
+        art(s, "songs")));  // the song's album cover, as album rows have
   return `<div class="detail-list-inner">${rows.join("") || `<div class="dempty">Nothing in this period</div>`}</div>`;
 }
 
