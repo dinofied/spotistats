@@ -64,7 +64,14 @@ body {
 button, input, textarea { font: inherit; color: inherit; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
-.app { display: grid; grid-template-columns: 232px 1fr; height: 100vh; }
+/* Third column: the song detail panel, 0 wide until a song is clicked. Animating the
+   column width lets the centered page glide left as the panel comes in. */
+.app {
+  --detail-w: clamp(280px, 28vw, 380px);
+  display: grid; grid-template-columns: 232px minmax(0, 1fr) 0px; height: 100vh;
+  transition: grid-template-columns .4s cubic-bezier(.3,.7,.2,1);
+}
+.app.detail-open { grid-template-columns: 232px minmax(0, 1fr) var(--detail-w); }
 
 /* ---------------------------------------------------------------- sidebar */
 .sidebar {
@@ -116,7 +123,6 @@ nav button.active { background: var(--accent-soft); color: var(--accent-strong);
 .update-btn:hover { background: var(--hover); color: var(--text); }
 .update-btn:disabled { cursor: default; }
 .update-btn svg { width: 18px; height: 18px; flex: none; }
-.update-btn.spinning svg { animation: spin .9s linear infinite; }
 .update-btn > span { display: grid; line-height: 1.3; }
 .update-when { font-size: 11.5px; color: var(--faint); }
 
@@ -395,6 +401,56 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 }
 @keyframes fade-in { from { opacity: 0; } }
 
+/* ---------------------------------------------------------- song details */
+[data-track] { cursor: pointer; }
+.row.selected, .hrow.selected { background: var(--accent-soft); }
+.row.selected:hover, .hrow.selected:hover { background: var(--accent-soft); }
+.place[data-track] .art { transition: transform .2s ease, box-shadow .2s ease; }
+.place[data-track]:hover .art { transform: translateY(-2px); box-shadow: var(--shadow); }
+[data-track]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* No panel of its own: no background, border or shadow. The page's elements glide
+   left as the column opens and the details slide in beside them from the right. */
+.detail { position: relative; overflow: hidden; min-width: 0; }
+/* Fixed width inside, so the content doesn't squeeze while the column opens. */
+.detail-inner {
+  width: var(--detail-w); height: 100%; overflow-y: auto; display: flex; flex-direction: column;
+  padding: 56px 32px 32px 8px; opacity: 0; transform: translateX(72px);
+  transition: opacity .22s ease, transform .4s cubic-bezier(.3,.7,.2,1);
+}
+.detail-open .detail-inner { opacity: 1; transform: none; transition-duration: .3s, .45s; transition-delay: .06s, .02s; }
+.detail-body { margin: auto 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; }
+.detail-body.swap { animation: detail-swap .3s cubic-bezier(.3,.7,.2,1) both; }
+@keyframes detail-swap { from { opacity: 0; transform: translateX(24px); } }
+.detail-title { font-size: 21px; line-height: 1.25; margin-bottom: 14px; overflow-wrap: anywhere; }
+.detail-body .art { width: 100%; border-radius: 14px; box-shadow: 0 8px 28px rgba(31, 30, 29, .14); margin-bottom: 14px; font-size: 64px; }
+.detail-sub { font-size: 14px; color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.detail-len { font-size: 13px; color: var(--muted); }
+.detail-stats { font-size: 13px; color: var(--accent-strong); font-weight: 600; margin-top: 2px; }
+.detail-len, .detail-stats { font-variant-numeric: lining-nums tabular-nums; }
+.detail-close {
+  position: absolute; top: 14px; right: 14px; width: 30px; height: 30px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 8px; background: none;
+  color: var(--faint); cursor: pointer; transition: background-color .15s ease, color .15s ease;
+}
+.detail-close:hover { background: var(--hover); color: var(--text); }
+.detail-close:focus-visible { outline: 2px solid var(--accent-soft); }
+.detail-close svg { width: 16px; height: 16px; stroke-width: 1.8; }
+/* When the details squeeze the page (smaller screens), the page compacts to its own width. */
+main { container: page / inline-size; }
+@container page (max-width: 720px) {
+  .topbar, .view { padding-left: 16px; padding-right: 16px; }
+  .seg { flex-wrap: wrap; justify-content: center; }
+  .row { grid-template-columns: 30px 40px minmax(0, 1fr) 92px; gap: 10px; padding: 8px 12px; }
+  .row .art { width: 40px; font-size: 15px; }
+  .row .plays { display: none; }
+  .hrow { gap: 10px; padding: 8px 12px; }
+  .summary, .tiles { grid-template-columns: repeat(2, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app, .detail-inner { transition: none; }
+  .detail-body.swap { animation: none; }
+}
+
 /* ------------------------------------------------------------- data card */
 .data-card { display: grid; }
 .data-card p { margin: 0; color: var(--muted); font-size: 13px; }
@@ -406,7 +462,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
   .summary, .tiles { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
-  .app { grid-template-columns: 1fr; }
+  .app, .app.detail-open { grid-template-columns: 1fr; }
   .sidebar { flex-direction: row; padding: 8px 12px; align-items: center; }
   .brand { padding: 0 8px 0 0; }
   nav { flex-direction: row; overflow-x: auto; }

@@ -146,6 +146,11 @@ class Handler(BaseHTTPRequestHandler):
                 left = enrich.blocked_left()
                 return self.send_json({"job": portable.JOB, "pending": queued + fetched, "fetched": fetched,
                                        "paused_min": int(left // 60) + 1 if left else 0})
+            m = re.fullmatch(r"/api/track/(\d+)", path)
+            if m:
+                a, b = self.range_args(q)
+                d = stats.track_detail(conn(), int(m.group(1)), a, b)
+                return self.send_json(d) if d else self.send_json({"error": "no such song"}, 404)
             if path == "/api/history":
                 a, b = self.range_args(q)
                 limit = min(int(q.get("limit", ["100"])[0]), 500)

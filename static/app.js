@@ -78,7 +78,7 @@ function activate(seg, btn) {
   placePill(seg);
 }
 const replacePills = () => document.querySelectorAll(".seg.has-pill").forEach((s) => placePill(s, false));
-addEventListener("resize", replacePills);
+new ResizeObserver(replacePills).observe(document.querySelector("main"));  // window resizes, and the song details opening
 document.fonts?.ready.then(replacePills);  // widths change once the fonts are in
 
 // Covers fade in once loaded instead of popping in.
@@ -121,6 +121,9 @@ function art(item, kind) {
   return `<div class="art placeholder${round}" style="background:linear-gradient(135deg,hsl(${h} 32% 46%),hsl(${(h + 40) % 360} 38% 34%))">${esc(initials(item.name))}</div>`;
 }
 
+/** Makes a row open the song detail panel (click, or Enter when focused). */
+const trackAttrs = (id) => ` data-track="${Number(id)}" tabindex="0" role="button"`;
+
 function emptyState(title, text) {
   return `<div class="empty-state"><h2>${esc(title)}</h2><div>${esc(text)}</div></div>`;
 }
@@ -144,7 +147,7 @@ function podium(kind, items) {
       return `<div class="place ${p} empty"><div class="art"></div><div class="name">&nbsp;</div>
         <div class="sub">&nbsp;</div><div class="time">&nbsp;</div><div class="step"><div class="medal">${i + 1}</div></div></div>`;
     }
-    return `<div class="place ${p}" title="${esc(it.name)}">
+    return `<div class="place ${p}" title="${esc(it.name)}"${kind === "songs" ? trackAttrs(it.id) : ""}>
       ${art(it, kind)}
       <div class="name">${esc(it.name)}</div>
       <div class="sub">${esc(it.sub)}</div>
@@ -182,7 +185,7 @@ function rowHtml(it, idx, kind, max, sort = "time") {
   const pct = max ? Math.max(2, (metric(it, sort) / max) * 100) : 0;
   const r = idx + 1;
   const [main, side] = sort === "plays" ? [plural(it.plays, "play"), fmtTime(it.ms)] : [fmtTime(it.ms), plural(it.plays, "play")];
-  return `<div class="row">
+  return `<div class="row"${kind === "songs" ? trackAttrs(it.id) : ""}>
     <div class="rank${r <= 3 ? " r" + r : ""}">${r}.</div>
     ${art(it, kind)}
     <div style="min-width:0"><div class="name">${esc(it.name)}</div><div class="sub">${esc(it.sub)}</div></div>
@@ -256,7 +259,7 @@ function historyHtml(items) {
   for (const it of items) {
     const label = dayLabel(it.started_at);
     if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, rows: [] });
-    groups[groups.length - 1].rows.push(`<div class="hrow">
+    groups[groups.length - 1].rows.push(`<div class="hrow"${trackAttrs(it.track_id)}>
       <div class="when">${clock(it.started_at)}</div>
       ${art(it, "songs")}
       <div style="min-width:0"><div class="name">${esc(it.name)}</div><div class="sub">${esc(it.sub)}</div></div>
@@ -649,20 +652,86 @@ async function render({ quiet = false, resetScroll = false, tabSwitch = false } 
   } catch (e) {
     if (token === renderToken) view.innerHTML = emptyState("Couldn't load stats", e.message);
   }
-  if (token === renderToken) settle();
+  if (token === renderToken) {
+    settle();
+    if (detail.id != null) showDetail(detail.id, { refresh: true });  // new range: its plays and time
+  }
 }
 
 /** After a page is painted: release the height lock, fade in cached covers, place pills. */
 function settle() {
+  markSelected();
   view.style.minHeight = "";
   markLoaded(view);
   view.querySelectorAll(".seg").forEach((s) => placePill(s, false));
 }
 
-function go(v) { state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true }); }
+// ----------------------------------------------------------- song details
+// Clicking a song slides a panel in on the right (the page glides left to make
+// room): big cover, name, artist - album, length, and plays - time in the range.
+const detail = { id: null, token: 0, key: "" };
+const appEl = $(".app"), detailEl = $("#detail"), detailBody = $("#detail-body");
+
+const songLength = (ms) => {
+  if (!ms) return "Length unknown";
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+function markSelected() {
+  view.querySelectorAll("[data-track]").forEach((r) =>
+    r.classList.toggle("selected", detail.id != null && Number(r.dataset.track) === detail.id));
+}
+
+async function showDetail(id, { refresh = false } = {}) {
+  const token = ++detail.token;
+  let d;
+  try { d = await api(`/api/track/${id}?${rangeQuery()}`); } catch { return; }
+  if (token !== detail.token) return;  // another song was clicked meanwhile
+  const swap = !refresh && detail.id != null && detail.id !== id;
+  const opening = detail.id == null;
+  detail.id = id;
+  const html = `<h2 class="detail-title">${esc(d.name)}</h2>
+    ${art(d, "songs")}
+    <div class="detail-sub">${esc(d.artist)}${d.album ? ` - ${esc(d.album)}` : ""}</div>
+    <div class="detail-len">${songLength(d.duration_ms)}</div>
+    <div class="detail-stats">${plural(d.plays, "play")} - ${fmtTime(d.ms)}</div>`;
+  const key = JSON.stringify(d);
+  if (refresh && key === detail.key) return;  // nothing new: leave the cover in place
+  detail.key = key;
+  detailBody.innerHTML = html;
+  markLoaded(detailBody);
+  if (swap) { detailBody.classList.remove("swap"); void detailBody.offsetWidth; detailBody.classList.add("swap"); }
+  if (opening) {
+    appEl.classList.add("detail-open");
+    detailEl.setAttribute("aria-hidden", "false");
+  }
+  markSelected();
+}
+
+function closeDetail() {
+  if (detail.id == null) return;
+  detail.id = null; detail.token++;
+  appEl.classList.remove("detail-open");
+  detailEl.setAttribute("aria-hidden", "true");
+  markSelected();
+}
+$("#detail-close").addEventListener("click", closeDetail);
+addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetail(); });
+
+function go(v) { closeDetail(); state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true }); }
 
 $("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) go(b.dataset.view); });
-view.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(b.dataset.go); });
+view.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-go]");
+  if (b) return go(b.dataset.go);
+  const t = e.target.closest("[data-track]");
+  if (t) showDetail(Number(t.dataset.track));
+});
+view.addEventListener("keydown", (e) => {
+  const t = e.target.closest?.("[data-track]");
+  if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); showDetail(Number(t.dataset.track)); }
+});
 document.querySelector(".seg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-range]");
   if (!b) return;
@@ -775,9 +844,49 @@ function updateWhen() {
   $("#update-when").textContent = min < 1 ? "Updated just now" : `Updated ${min} min ago`;
 }
 
+/** The Update button's icon: eases into a steady spin, and when the reload is done
+ *  coasts to rest on the next full turn instead of snapping back. */
+const spinner = (() => {
+  const icon = $("#update svg");
+  const TURN_MS = 900, SPEED = 360 / TURN_MS;  // steady speed, degrees per ms
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let anim = null, spinning = false;
+  const angle = () => {  // where the icon is pointing right now
+    const m = new DOMMatrix(getComputedStyle(icon).transform);
+    return (((Math.atan2(m.b, m.a) * 180) / Math.PI) % 360 + 360) % 360;
+  };
+  const turn = (from, to, opts) => {
+    anim?.cancel();
+    anim = icon.animate([{ transform: `rotate(${from}deg)` }, { transform: `rotate(${to}deg)` }], opts);
+    return anim;
+  };
+  return {
+    start() {
+      if (spinning || still.matches) return;
+      spinning = true;
+      const a = anim ? angle() : 0;
+      // Speed up over one turn (the curve ends at the steady speed), then loop.
+      const ramp = turn(a, a + 360, { duration: TURN_MS * 1.5, easing: "cubic-bezier(.4, 0, .6, .4)", fill: "forwards" });
+      ramp.onfinish = () => { if (spinning) turn(a, a + 360, { duration: TURN_MS, iterations: Infinity }); };
+    },
+    stop() {
+      if (!spinning) return;
+      spinning = false;
+      const a = angle();
+      let rest = 360 - a;
+      if (rest < 70) rest += 360;  // too close to stop smoothly: one more turn
+      const ms = Math.min(TURN_MS, Math.max(500, rest * 2.5));
+      // Start at the steady speed (the curve's start slope) and slow to a stop.
+      const slope = (SPEED * ms) / rest;
+      turn(a, a + rest, { duration: ms, easing: `cubic-bezier(.3, ${Math.min(1, 0.3 * slope).toFixed(3)}, .5, 1)` })
+        .onfinish = () => { anim = null; };
+    },
+  };
+})();
+
 async function update({ manual = false } = {}) {
   const btn = $("#update");
-  btn.disabled = true; btn.classList.add("spinning");
+  btn.disabled = true; spinner.start();
   try {
     const ch = await api("/api/changes");
     const changed = ch.version !== dataVersion;
@@ -793,7 +902,7 @@ async function update({ manual = false } = {}) {
     }
   } catch {}
   updateWhen();
-  setTimeout(() => { btn.disabled = false; btn.classList.remove("spinning"); }, manual ? 600 : 0);
+  setTimeout(() => { btn.disabled = false; spinner.stop(); }, manual ? 600 : 0);
 }
 
 $("#update").addEventListener("click", () => update({ manual: true }));

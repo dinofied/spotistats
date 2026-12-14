@@ -150,7 +150,7 @@ def top_genres(conn, a, b, limit=50, offset=0):
 def history(conn, a, b, limit=100, offset=0):
     """Listens in the range, newest first, one row per listen."""
     rows = conn.execute(
-        """SELECT l.id, l.started_at, l.ms_listened AS ms, t.title AS name,
+        """SELECT l.id, l.track_id, l.started_at, l.ms_listened AS ms, t.title AS name,
                   t.artist_credit AS artist, al.title AS album, al.cover
            FROM listens l JOIN tracks t ON t.id=l.track_id
            LEFT JOIN albums al ON al.id=t.album_id
@@ -165,6 +165,26 @@ def history(conn, a, b, limit=100, offset=0):
         d["sub"] = f"{d['artist']} · {d['album']}" if d["album"] else d["artist"]
         out.append(d)
     return out
+
+
+def track_detail(conn, track_id, a, b):
+    """One song for the detail panel: what it is, its length, and its plays and
+    listening time in the range. None if there is no such song."""
+    row = conn.execute(
+        """SELECT t.id, t.title AS name, t.artist_credit AS artist, al.title AS album, al.cover,
+                  t.duration_ms,
+                  (SELECT COUNT(*) FROM listens l
+                    WHERE l.track_id=t.id AND l.started_at>=? AND l.started_at<?) AS plays,
+                  (SELECT COALESCE(SUM(l.ms_listened), 0) FROM listens l
+                    WHERE l.track_id=t.id AND l.started_at>=? AND l.started_at<?) AS ms
+           FROM tracks t LEFT JOIN albums al ON al.id=t.album_id WHERE t.id=?""",
+        (a, b, a, b, track_id),
+    ).fetchone()
+    if row is None:
+        return None
+    d = dict(row)
+    d["covers"] = [d.pop("cover")] if row["cover"] else []
+    return d
 
 
 TOP = {"songs": top_tracks, "artists": top_artists, "genres": top_genres}

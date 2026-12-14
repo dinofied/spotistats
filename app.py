@@ -107,7 +107,7 @@ def main():
 
             # Own taskbar identity, so Windows shows our icon instead of Python's.
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SpotiStats.App")
-            webview.create_window("SpotiStats", url, width=1240, height=860, min_size=(820, 560),
+            webview.create_window("SpotiStats", url, width=1240, height=860, min_size=(820, 560), maximized=True,
                                   js_api=DialogApi())
             webview.start(icon=str(ICON))
             srv.shutdown()
