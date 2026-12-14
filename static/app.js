@@ -751,7 +751,7 @@ function markSelected() {
 }
 
 const trackDetailHtml = (d) => `<h2 class="detail-title">${esc(d.name)}</h2>
-  ${art(d, "songs")}
+  ${art(d, "songs").replace('class="art', 'class="art pic')}
   <div class="detail-sub">${esc(d.artist)}${d.album ? ` - ${esc(d.album)}` : ""}</div>
   <div class="detail-len">${songLength(d.duration_ms)}</div>
   <div class="detail-stats">${plural(d.plays, "play")} - ${fmtTime(d.ms)}</div>`;
