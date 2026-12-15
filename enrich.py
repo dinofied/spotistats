@@ -881,8 +881,11 @@ _BY_LISTENING = """SELECT t.id FROM tracks t
                    WHERE {} ORDER BY COALESCE(p.ms, 0) DESC, t.id"""
 _QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED}")
 # With a token: ListenBrainz first; MusicBrainz's search gets the songs it couldn't match.
-_LB_QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED} AND t.lb_tried=0")
-_AFTER_LB_QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED} AND t.lb_tried=1")
+# tracks.lb_tried is the matching version a song was asked with: raising LB_MATCHING
+# (when matching improves) sends the songs it couldn't match to ListenBrainz once more.
+LB_MATCHING = 2  # 2: names compared on letters and digits only
+_LB_QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED} AND t.lb_tried<{LB_MATCHING}")
+_AFTER_LB_QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED} AND t.lb_tried>={LB_MATCHING}")
 
 
 def listenbrainz_token(cfg):
@@ -1056,13 +1059,21 @@ def _lb_query(t):
     return q if len(t["artist"]) + len(t["title"]) <= LB_QUERY_MAX else None
 
 
+def _letters(text):
+    """Only the letters and digits: names that differ just in punctuation compare equal
+    ("Don’t" / "Don't", "Opus 18 - Silfur Version" / "Opus 18 (Silfur version)")."""
+    return re.sub(r"[\W_]+", "", db.norm(text))
+
+
 def _lb_match_ok(t, hit):
     """ListenBrainz's match is fuzzy: keep it only if artist and title agree with ours."""
     if not hit.get("recording_mbid"):
         return False
-    credit = db.norm(hit.get("artist_credit_name"))
-    artist_ok = _same(credit, t["artist"]) or db.norm(t["artist"]) in credit
-    title_ok = db.title_key(hit.get("recording_name")) == db.title_key(t["title"])
+    credit, artist = db.norm(hit.get("artist_credit_name")), db.norm(t["artist"])
+    artist_ok = (_same(credit, artist) or artist in credit
+                 or bool(_letters(artist)) and _letters(artist) in _letters(credit))
+    theirs, ours = db.title_key(hit.get("recording_name")), db.title_key(t["title"])
+    title_ok = theirs == ours or bool(_letters(ours)) and _letters(theirs) == _letters(ours)
     return artist_ok and title_ok
 
 
@@ -1106,7 +1117,7 @@ def _lb_batch(conn, token, rows):
         hit = hits.get(t["id"])
         entry = meta.get(hit["recording_mbid"]) if hit else None
         if entry is None:  # not matched: MusicBrainz's search gets to try
-            conn.execute("UPDATE tracks SET lb_tried=1 WHERE id=?", (t["id"],))
+            conn.execute("UPDATE tracks SET lb_tried=? WHERE id=?", (LB_MATCHING, t["id"]))
             continue
         tags = entry.get("tag") or {}
         _save_raw(conn, "track", t["id"], "track", _lb_tags(tags.get("recording")), commit=False)
@@ -1115,7 +1126,8 @@ def _lb_batch(conn, token, rows):
         if not t["artist_checked"] and _raw(conn, "artist", t["artist_id"], "artist") is None:
             artist_mbid = (hit.get("artist_mbids") or [None])[0]
             _save_raw(conn, "artist", t["artist_id"], "artist", _lb_tags(tags.get("artist"), artist_mbid), commit=False)
-        conn.execute("UPDATE tracks SET processed=?, lb_tried=1 WHERE id=? AND processed=?", (FETCHED, t["id"], QUEUED))
+        conn.execute("UPDATE tracks SET processed=?, lb_tried=? WHERE id=? AND processed=?",
+                     (FETCHED, LB_MATCHING, t["id"], QUEUED))
         found += 1
     conn.commit()
     return found
@@ -1159,7 +1171,8 @@ def run_listenbrainz():
 
 def listenbrainz_count(conn):
     """Songs waiting for ListenBrainz (only meaningful with a token)."""
-    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=? AND lb_tried=0", (QUEUED,)).fetchone()[0]
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=? AND lb_tried<?",
+                        (QUEUED, LB_MATCHING)).fetchone()[0]
 
 
 def queued_count(conn):

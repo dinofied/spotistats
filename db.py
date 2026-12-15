@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
     processed     INTEGER NOT NULL DEFAULT 0,    -- 0 queued, 2 answers fetched, 1 genres done
     tag_source    TEXT,                          -- track | album | artist | none
-    lb_tried      INTEGER NOT NULL DEFAULT 0,    -- 1: ListenBrainz was asked (found it, or left it to MusicBrainz's search)
+    lb_tried      INTEGER NOT NULL DEFAULT 0,    -- ListenBrainz matching version the song was asked with (enrich.LB_MATCHING)
     duration_ms   INTEGER,                       -- song length as Spotify reports it (if seen)
     UNIQUE (artist_id, title_key)
 );
