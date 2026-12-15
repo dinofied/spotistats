@@ -57,6 +57,15 @@ weeks to get all its genres; songs MusicBrainz doesn't know at all stay Untagged
 and Deezer's genres are not used: they are store categories, and most songs came out
 "Alternative".
 
+**Faster, with a free ListenBrainz token (optional).** [ListenBrainz](https://listenbrainz.org)
+serves the same MusicBrainz genres in batches: it matches 50 songs per request and returns
+the song, album and artist genres of up to 1000 songs in one more, so thousands of songs
+take minutes. Sign up at listenbrainz.org, copy the token from listenbrainz.org/settings
+and paste it into **Settings → Genre lookups**; the app checks it with ListenBrainz before
+saving it. Its matches are kept only when the artist and title agree with yours; songs it
+can't match go to MusicBrainz's one-at-a-time search as before. Without a token nothing
+changes. Requests go 1 every 2 seconds (ListenBrainz allows 30 per 10 seconds).
+
 **Artist pictures** come from Deezer too. Windows only gets the album cover from Spotify,
 so the collector looks each artist up on Deezer once (most-listened first, 1 request a
 second) and saves the picture. Where Deezer has no photo (or only one of the artist's
@@ -89,7 +98,7 @@ The work is split so the collector stays light and the app never waits on the ne
   click **Update now** to see how many songs are still waiting for genres.
 
 Requests wait in one queue per service, with wide gaps well under each limit: MusicBrainz
-1 every 2 seconds, Deezer 1 a second. If a service still refuses a
+1 every 2 seconds, ListenBrainz 1 every 2 seconds, Deezer 1 a second. If a service still refuses a
 request, the song goes back in line and that service waits: 30 minutes if the refusal was
 aimed at us (longer if it asks for longer). At busy hours MusicBrainz turns away part of
 everyone's requests; those refusals only wait 1, 2, 4... minutes (up to 30). The queue, the answers saved so far and the timers are all kept on
@@ -145,9 +154,12 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 
 ## Privacy and security
 
-- **Nothing leaves your PC except genre and picture lookups.** MusicBrainz gets a song's
-  title, artist and album, Deezer an artist's name and an album's title (for the
-  pictures); your history, settings and covers stay local.
+- **Nothing leaves your PC except genre and picture lookups.** MusicBrainz (and
+  ListenBrainz, if you add a token) gets a song's title, artist and album, Deezer an
+  artist's name and an album's title (for the pictures); your history, settings and
+  covers stay local.
+- **The ListenBrainz token stays on your PC.** It is kept in `config.json`, sent only to
+  ListenBrainz, never shown back by the app's page, and not part of exports.
 - **The app's web server only answers your own app.** It listens on 127.0.0.1 only, so
   other computers can't reach it. Websites you visit can't use it either: every request
   must be addressed to 127.0.0.1/localhost and carry a secret that is new at each launch
@@ -171,7 +183,7 @@ listening history stays in `%USERPROFILE%\.spotistats` — delete that folder to
 |---|---|
 | `%USERPROFILE%\.spotistats\spotistats.db` | your listening history (SQLite) |
 | `%USERPROFILE%\.spotistats\covers\` | album art saved from Spotify, artist pictures and 1000x1000 copies (`*-xl.jpg`) from Deezer |
-| `%USERPROFILE%\.spotistats\config.json` | settings (tag filters) |
+| `%USERPROFILE%\.spotistats\config.json` | settings (tag filters, the ListenBrainz token if you added one) |
 | `%USERPROFILE%\.spotistats\window.json` | where the app window was last closed (delete it to open maximized again) |
 | `%USERPROFILE%\.spotistats\webview\` | the app window's own cache (compiled graphics, the time range you picked); safe to delete |
 | `%USERPROFILE%\.spotistats\songCollector.log` | collector log, if something seems off |

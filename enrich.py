@@ -8,6 +8,12 @@ For every unprocessed song, the first source that finds something wins:
 Songs are asked about most-listened first. (Apple's and Deezer's genres were tried
 too, but they are store categories: most songs came out "Alternative".)
 
+With a ListenBrainz token in Settings, the same MusicBrainz genres come from
+ListenBrainz in batches (run_listenbrainz): 50 songs matched per request, then the
+genres of up to 1000 songs (song, album and artist) in one more. Thousands of songs
+take minutes instead of weeks. Songs it can't match, or everything when there is
+no token, are asked about one at a time with MusicBrainz's search (run_fetch).
+
 Artist pictures come from Deezer too (run_pictures), most-listened artists first.
 
 A song is looked up once. New listens of a known song need no API calls.
@@ -38,11 +44,16 @@ log = logging.getLogger("enrich")
 # MusicBrainz asks every app to name itself with a way to contact its maintainer.
 USER_AGENT = "SpotiStats/1.0 ( https://github.com/dinofied/spotistats )"
 MB_ROOT = "https://musicbrainz.org/ws/2/"
+LB_ROOT = "https://api.listenbrainz.org/1/"
 DEEZER_ROOT = "https://api.deezer.com/"
 
 
 class LookupError_(Exception):
     """Network/service problem: stop and retry on the next run."""
+
+
+class TokenRejected(LookupError_):
+    """ListenBrainz refused the token (wrong, or reset on its settings page)."""
 
 
 class RateLimited(LookupError_):
@@ -147,6 +158,7 @@ class RateLimiter:
 
 # Gaps per service, well under each one's published limit:
 MB_LIMIT = RateLimiter("musicbrainz", 2.0)  # MusicBrainz allows 1/s; we send 1 per 2 s
+LB_LIMIT = RateLimiter("listenbrainz", 2.0)  # ListenBrainz allows 30 per 10 s; we send 1 per 2 s
 DEEZER_LIMIT = RateLimiter("deezer", 1.0)   # Deezer allows 50 per 5 s; we send 1/s
 PICTURE_LIMIT = RateLimiter("deezer-images", 1.0)  # Deezer's image server: 1 picture per second
 
@@ -163,14 +175,22 @@ def blocked_left(services=None):
 JSON_MAX_BYTES = 5_000_000  # the services' answers are a few KB; never read more than this
 
 
-def get_json(url, limiter, slow_codes=(429, 503)):
+def get_json(url, limiter, slow_codes=(429, 503), body=None, token=None):
     """One request, in the service's queue. A refusal raises RateLimited at once
-    (the caller requeues); brief server/network hiccups get two quick retries."""
+    (the caller requeues); brief server/network hiccups get two quick retries.
+    With `body`, it is POSTed as JSON; `token` is sent as a ListenBrainz user token."""
     host = urllib.parse.urlsplit(url).netloc
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json",
+               "Accept-Language": "en"}  # Deezer localizes genre names
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Token {token}"
     for attempt in range(3):
         limiter.wait()
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json",
-                                                   "Accept-Language": "en"})  # Deezer localizes genre names
+        req = urllib.request.Request(url, data=data, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
                 raw = resp.read(JSON_MAX_BYTES + 1)
@@ -183,6 +203,9 @@ def get_json(url, limiter, slow_codes=(429, 503)):
             if e.code == 404:
                 limiter.succeeded()
                 return None
+            if e.code == 401 and token:
+                limiter.succeeded()
+                raise TokenRejected(f"{host} didn't accept the token") from e
             if e.code in slow_codes:  # "slow down" (MusicBrainz uses 503, Deezer 429)
                 # Refusals because the whole site is over capacity (not because of us)
                 # get short waits. MusicBrainz says so in its reply ("The MusicBrainz web
@@ -838,10 +861,11 @@ def _raw(conn, owner, owner_id, source):
     return None if row is None else json.loads(row["data"])
 
 
-def _save_raw(conn, owner, owner_id, source, data):
+def _save_raw(conn, owner, owner_id, source, data, commit=True):
     conn.execute("INSERT OR REPLACE INTO fetched (owner, owner_id, source, data, fetched_at) VALUES (?, ?, ?, ?, ?)",
                  (owner, owner_id, source, json.dumps(data), int(time.time())))
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 _PENDING_SQL = """SELECT t.id, t.title, t.album_id, t.artist_id, a.name AS artist, al.title AS album,
@@ -850,11 +874,19 @@ _PENDING_SQL = """SELECT t.id, t.title, t.album_id, t.artist_id, a.name AS artis
                   LEFT JOIN albums al ON al.id=t.album_id
                   WHERE t.processed=? ORDER BY t.id"""
 
-# The lookup queue, most-listened songs first.
-_QUEUE_SQL = f"""SELECT t.id FROM tracks t
-                  LEFT JOIN (SELECT track_id, SUM(ms_listened) AS ms FROM listens GROUP BY track_id) p
-                         ON p.track_id=t.id
-                  WHERE t.processed={QUEUED} ORDER BY COALESCE(p.ms, 0) DESC, t.id"""
+# The lookup queues, most-listened songs first.
+_BY_LISTENING = """SELECT t.id FROM tracks t
+                   LEFT JOIN (SELECT track_id, SUM(ms_listened) AS ms FROM listens GROUP BY track_id) p
+                          ON p.track_id=t.id
+                   WHERE {} ORDER BY COALESCE(p.ms, 0) DESC, t.id"""
+_QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED}")
+# With a token: ListenBrainz first; MusicBrainz's search gets the songs it couldn't match.
+_LB_QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED} AND t.lb_tried=0")
+_AFTER_LB_QUEUE_SQL = _BY_LISTENING.format(f"t.processed={QUEUED} AND t.lb_tried=1")
+
+
+def listenbrainz_token(cfg):
+    return str(cfg.get("listenbrainz_token") or "").strip()
 
 
 def _step(conn, cfg, t, source, fetch):
@@ -973,12 +1005,14 @@ def run_fetch():
         return
     conn = db.connect()
     try:
-        cfg = db.load_config()
         one = _PENDING_SQL.replace("WHERE t.processed=?", "WHERE t.id=?")
         requeued = []  # refused songs, tried again after the rest
         while True:
-            # Re-read the queue each time, so songs heard meanwhile join it.
-            queue = [r["id"] for r in conn.execute(_QUEUE_SQL).fetchall()]
+            # Re-read the queue and settings each time, so songs heard meanwhile join it,
+            # and a ListenBrainz token added meanwhile takes over its songs.
+            cfg = db.load_config()
+            queue_sql = _AFTER_LB_QUEUE_SQL if listenbrainz_token(cfg) else _QUEUE_SQL
+            queue = [r["id"] for r in conn.execute(queue_sql).fetchall()]
             if not queue:
                 break
             fresh = [i for i in queue if i not in requeued]
@@ -1000,6 +1034,134 @@ def run_fetch():
         _run_lock.release()
 
 
+# ------------------------------------------------------------ ListenBrainz
+
+LB_LOOKUPS = 50        # songs matched per request (ListenBrainz's maximum)
+LB_METADATA = 1000     # recordings whose genres come in one request (its maximum)
+LB_QUERY_MAX = 250     # artist + title + album characters it accepts per song
+_lb_lock = threading.Lock()
+_bad_token = None      # a token ListenBrainz refused: not sent again until Settings has another
+
+
+def validate_listenbrainz_token(token):
+    """Asks ListenBrainz whether the token works. Returns its user name, or None."""
+    data = get_json(f"{LB_ROOT}validate-token", LB_LIMIT, token=token) or {}
+    return data.get("user_name") if data.get("valid") else None
+
+
+def _lb_query(t):
+    q = {"artist_name": t["artist"], "recording_name": t["title"]}
+    if t["album"] and len(t["artist"]) + len(t["title"]) + len(t["album"]) <= LB_QUERY_MAX:
+        q["release_name"] = t["album"]
+    return q if len(t["artist"]) + len(t["title"]) <= LB_QUERY_MAX else None
+
+
+def _lb_match_ok(t, hit):
+    """ListenBrainz's match is fuzzy: keep it only if artist and title agree with ours."""
+    if not hit.get("recording_mbid"):
+        return False
+    credit = db.norm(hit.get("artist_credit_name"))
+    artist_ok = _same(credit, t["artist"]) or db.norm(t["artist"]) in credit
+    title_ok = db.title_key(hit.get("recording_name")) == db.title_key(t["title"])
+    return artist_ok and title_ok
+
+
+def _lb_tags(entries, artist_mbid=None):
+    """ListenBrainz's tag list -> {name: count}. Like _mb_tags: MusicBrainz's
+    curated genres if there are any, otherwise its free tags."""
+    entries = [e for e in entries or [] if e.get("tag")
+               and (artist_mbid is None or e.get("artist_mbid") in (None, artist_mbid))]
+    out = {}
+    for e in entries:
+        if e.get("genre_mbid"):
+            out[e["tag"]] = max(out.get(e["tag"], 0), e.get("count") or 1)
+    if not out:
+        for e in entries:
+            if (e.get("count") or 0) > 0:
+                out[e["tag"]] = max(out.get(e["tag"], 0), e["count"])
+    return out
+
+
+def _lb_batch(conn, token, rows):
+    """Up to LB_METADATA songs: match their names 50 at a time, then fetch all their
+    genres in one request and save them as MusicBrainz's song/album/artist answers.
+    Returns how many were found; the rest are left to MusicBrainz's search."""
+    hits = {}
+    for i in range(0, len(rows), LB_LOOKUPS):
+        chunk = [t for t in rows[i:i + LB_LOOKUPS] if _lb_query(t)]
+        if not chunk:
+            continue
+        answer = get_json(f"{LB_ROOT}metadata/lookup/", LB_LIMIT,
+                          body={"recordings": [_lb_query(t) for t in chunk]}, token=token) or []
+        for pos, hit in enumerate(answer if isinstance(answer, list) else []):
+            idx = hit.get("index", pos)
+            if isinstance(idx, int) and 0 <= idx < len(chunk) and _lb_match_ok(chunk[idx], hit):
+                hits[chunk[idx]["id"]] = hit
+    mbids = sorted({h["recording_mbid"] for h in hits.values()})
+    meta = get_json(f"{LB_ROOT}metadata/recording/", LB_LIMIT,
+                    body={"recording_mbids": mbids, "inc": "tag"}, token=token) if mbids else {}
+    meta = meta if isinstance(meta, dict) else {}
+    found = 0
+    for t in rows:
+        hit = hits.get(t["id"])
+        entry = meta.get(hit["recording_mbid"]) if hit else None
+        if entry is None:  # not matched: MusicBrainz's search gets to try
+            conn.execute("UPDATE tracks SET lb_tried=1 WHERE id=?", (t["id"],))
+            continue
+        tags = entry.get("tag") or {}
+        _save_raw(conn, "track", t["id"], "track", _lb_tags(tags.get("recording")), commit=False)
+        if t["album_id"] and not t["album_checked"] and _raw(conn, "album", t["album_id"], "album") is None:
+            _save_raw(conn, "album", t["album_id"], "album", _lb_tags(tags.get("release_group")), commit=False)
+        if not t["artist_checked"] and _raw(conn, "artist", t["artist_id"], "artist") is None:
+            artist_mbid = (hit.get("artist_mbids") or [None])[0]
+            _save_raw(conn, "artist", t["artist_id"], "artist", _lb_tags(tags.get("artist"), artist_mbid), commit=False)
+        conn.execute("UPDATE tracks SET processed=?, lb_tried=1 WHERE id=? AND processed=?", (FETCHED, t["id"], QUEUED))
+        found += 1
+    conn.commit()
+    return found
+
+
+def run_listenbrainz():
+    """Collector side, with a token: genres for queued songs from ListenBrainz, in batches."""
+    global _bad_token
+    if not _lb_lock.acquire(blocking=False):
+        return
+    conn = db.connect()
+    try:
+        while True:
+            token = listenbrainz_token(db.load_config())
+            if not token or token == _bad_token:
+                break
+            one = _PENDING_SQL.replace("WHERE t.processed=?", "WHERE t.id=?")
+            rows = [conn.execute(one, (r["id"],)).fetchone()
+                    for r in conn.execute(_LB_QUEUE_SQL + f" LIMIT {LB_METADATA}").fetchall()]
+            rows = [t for t in rows if t is not None]
+            if not rows:
+                break
+            try:
+                found = _lb_batch(conn, token, rows)
+            except RateLimited as e:
+                log.info("%s; ListenBrainz batch back in the queue", e)
+                continue  # the limiter holds the next request until the wait is over
+            log.info("ListenBrainz: genres for %d of %d song(s); MusicBrainz's search gets the other %d",
+                     found, len(rows), len(rows) - found)
+    except TokenRejected as e:
+        _bad_token = token
+        log.warning("%s; ListenBrainz lookups paused until the token in Settings changes", e)
+    except LookupError_ as e:
+        log.warning("ListenBrainz lookups stopped, will retry later: %s", e)
+    except Exception:  # never take the collector down
+        log.exception("ListenBrainz lookups failed")
+    finally:
+        conn.close()
+        _lb_lock.release()
+
+
+def listenbrainz_count(conn):
+    """Songs waiting for ListenBrainz (only meaningful with a token)."""
+    return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=? AND lb_tried=0", (QUEUED,)).fetchone()[0]
+
+
 def queued_count(conn):
     """Songs still waiting for the collector to ask the services."""
     return conn.execute("SELECT COUNT(*) FROM tracks WHERE processed=?", (QUEUED,)).fetchone()[0]
@@ -1019,7 +1181,7 @@ def requeue_untagged(conn):
     sources were added). Albums and artists that found nothing are re-checked too, since
     they are the fallbacks; their old answers are dropped so they are asked again.
     Songs that have genres are left alone. Returns the count."""
-    n = conn.execute("UPDATE tracks SET processed=0 WHERE processed=1 AND tag_source='none'").rowcount
+    n = conn.execute("UPDATE tracks SET processed=0, lb_tried=0 WHERE processed=1 AND tag_source='none'").rowcount
     conn.execute("UPDATE albums SET tags_checked=0 WHERE tags_checked=1 "
                  "AND id NOT IN (SELECT album_id FROM album_tags)")
     conn.execute("UPDATE artists SET tags_checked=0 WHERE tags_checked=1 "
@@ -1035,5 +1197,6 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     with db.connect() as c:
         db.init_schema(c)
+    run_listenbrainz()
     run_fetch()
     print("processed:", process_fetched())

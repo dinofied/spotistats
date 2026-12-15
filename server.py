@@ -179,9 +179,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status":
                 c = conn()
                 queued, fetched = enrich.queued_count(c), enrich.fetched_count(c)
-                left = enrich.blocked_left(("musicbrainz",))  # genre lookups; picture waits don't count
+                # Which service the waiting songs depend on; picture waits don't count.
+                lb = bool(enrich.listenbrainz_token(db.load_config())) and enrich.listenbrainz_count(c) > 0
+                service = "ListenBrainz" if lb else "MusicBrainz"
+                left = enrich.blocked_left((service.lower(),))
                 return self.send_json({"job": portable.JOB, "pending": queued + fetched, "fetched": fetched,
-                                       "paused_min": int(left // 60) + 1 if left else 0})
+                                       "paused_min": int(left // 60) + 1 if left else 0, "paused_service": service})
             m = re.fullmatch(r"/api/artist/(\d+)", path)
             if m:
                 a, b = self.range_args(q)
@@ -221,7 +224,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/settings":
                 cfg = db.load_config()
-                return self.send_json({**{k: cfg[k] for k in SETTINGS_KEYS}, "untagged": enrich.untagged_count(conn())})
+                # The token itself never goes back to the page; only whether one is saved.
+                return self.send_json({**{k: cfg[k] for k in SETTINGS_KEYS}, "untagged": enrich.untagged_count(conn()),
+                                       "listenbrainz": bool(enrich.listenbrainz_token(cfg))})
             m = re.fullmatch(r"/covers/([\w.-]+)", path)
             if m and Path(m.group(1)).suffix.lower() in db.COVER_TYPES:
                 return self.send_file(db.COVERS_DIR / m.group(1), cache=True)
@@ -247,6 +252,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/refresh":  # turn the collector's saved answers into genres
             return self.send_json({"ok": True, "processed": enrich.process_fetched()})
+        if path == "/api/listenbrainz-token":  # checked with ListenBrainz, then saved (or removed if empty)
+            try:
+                token = str(self.read_json().get("token") or "").strip()
+            except (ValueError, AttributeError):
+                return self.send_json({"error": "bad request"}, 400)
+            if token and not re.fullmatch(r"[\w-]{8,100}", token):
+                return self.send_json({"error": "That doesn't look like a ListenBrainz token."}, 400)
+            user = None
+            if token:
+                try:
+                    user = enrich.validate_listenbrainz_token(token)
+                except enrich.LookupError_ as e:
+                    return self.send_json({"error": f"Couldn't reach ListenBrainz ({e}). Try again in a minute."}, 502)
+                if not user:
+                    return self.send_json({"error": "ListenBrainz didn't accept this token."}, 400)
+            cfg = db.load_config()
+            cfg["listenbrainz_token"] = token
+            db.save_config(cfg)
+            return self.send_json({"ok": True, "user": user})
         if path == "/api/retry-untagged":  # the collector asks the services again
             with closing(db.connect()) as c:
                 n = enrich.requeue_untagged(c)

@@ -37,6 +37,7 @@ DEFAULT_CONFIG = {
     "min_listen_seconds": 30,
     "max_tags_per_track": 5,
     "min_tag_score": 0.25,
+    "listenbrainz_token": "",  # optional: genres in batches from ListenBrainz (see README)
     "skip_tags": [
         "seen live", "favorites", "favourites", "favorite", "favourite",
         "my favorite", "love", "loved", "loved tracks", "awesome", "beautiful",
@@ -81,6 +82,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     artist_credit TEXT    NOT NULL,              -- full artist string as Spotify shows it
     processed     INTEGER NOT NULL DEFAULT 0,    -- 0 queued, 2 answers fetched, 1 genres done
     tag_source    TEXT,                          -- track | album | artist | none
+    lb_tried      INTEGER NOT NULL DEFAULT 0,    -- 1: ListenBrainz was asked (found it, or left it to MusicBrainz's search)
     duration_ms   INTEGER,                       -- song length as Spotify reports it (if seen)
     UNIQUE (artist_id, title_key)
 );
@@ -151,6 +153,8 @@ def init_schema(conn):
     track_cols = {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}
     if "duration_ms" not in track_cols:
         conn.execute("ALTER TABLE tracks ADD COLUMN duration_ms INTEGER")
+    if "lb_tried" not in track_cols:
+        conn.execute("ALTER TABLE tracks ADD COLUMN lb_tried INTEGER NOT NULL DEFAULT 0")
     # Apple and Deezer no longer give genres (store categories: nearly all "Alternative").
     # Songs that got theirs go back in the queue for MusicBrainz; their answers are dropped.
     conn.execute("DELETE FROM track_tags WHERE track_id IN "

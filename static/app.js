@@ -493,7 +493,21 @@ async function renderSettings(token) {
     <div class="card">
     <h2>Genre lookups</h2>
     <p class="hint sources">Genres come from <b>MusicBrainz</b>: the song, then its album, then the artist.
-      No accounts or keys needed.</p>
+      No accounts or keys needed, but without a ListenBrainz token songs are looked up one at a time,
+      which can take weeks for a large import.</p>
+    <div class="field">
+      <label for="lb-token">ListenBrainz token</label>
+      <div class="token-row">
+        <input id="lb-token" type="password" autocomplete="off" spellcheck="false"
+          placeholder="${s.listenbrainz ? "Saved. Paste a new one to replace it" : "Paste your token"}">
+        <button class="btn" id="lb-save">${s.listenbrainz ? "Replace" : "Connect"}</button>
+        ${s.listenbrainz ? `<button class="btn" id="lb-remove">Remove</button>` : ""}
+      </div>
+      <div class="hint">Optional and free: sign up at listenbrainz.org, then copy the token from listenbrainz.org/settings.
+        The same MusicBrainz genres then arrive in batches: thousands of songs in minutes.
+        The token stays on this PC and is only sent to ListenBrainz.</div>
+      <div class="result" id="lb-result"></div>
+    </div>
     <div class="grid3">
       <div class="field"><label for="minlisten">Min listen (seconds)</label>
         <input id="minlisten" type="number" min="0" value="${s.min_listen_seconds}">
@@ -559,6 +573,29 @@ async function renderSettings(token) {
     } catch { $("#saved").textContent = "Couldn't save"; }
     setTimeout(() => { const el = $("#saved"); if (el) el.textContent = ""; }, 2500);
   };
+  const lbSet = async (token) => {
+    const out = $("#lb-result");
+    out.className = "result"; out.textContent = token ? "Checking with ListenBrainz…" : "";
+    const res = await post("/api/listenbrainz-token", JSON.stringify({ token }), { "Content-Type": "application/json" });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) { out.className = "result error"; out.textContent = r.error || `Failed (${res.status})`; return; }
+    await renderSettings(renderToken);
+    const now = $("#lb-result");
+    if (now) {
+      now.className = "result ok";
+      now.textContent = token ? `Connected as ${r.user}. Queued songs get their genres from ListenBrainz now.`
+                              : "Token removed. Songs are looked up one at a time again.";
+    }
+    if (token) pollStatus();
+  };
+  $("#lb-save").onclick = () => {
+    const token = $("#lb-token").value.trim();
+    if (token) lbSet(token);
+    else { $("#lb-result").className = "result error"; $("#lb-result").textContent = "Paste the token first."; }
+  };
+  $("#lb-token").onkeydown = (e) => { if (e.key === "Enter") $("#lb-save").click(); };
+  const lbRemove = $("#lb-remove");
+  if (lbRemove) lbRemove.onclick = () => lbSet("");
   const retry = $("#retry");
   if (retry) retry.onclick = async () => {
     retry.disabled = true;
@@ -1070,7 +1107,7 @@ function showStatus(s) {
   }
   if (s.paused_min) {
     pill.classList.add("error");
-    pill.textContent = `MusicBrainz is busy. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
+    pill.textContent = `${s.paused_service || "MusicBrainz"} is busy. Finding genres for ${plural(s.pending, "song")} again in ${s.paused_min} min.`;
   } else {
     pill.classList.remove("error");
     pill.innerHTML = `<span class="spinner"></span><span>Finding genres for ${plural(s.pending, "new song")}</span>`;

@@ -2,8 +2,10 @@
 
 Reads the track Spotify reports to Windows (the media overlay info), adds up
 the time it is actually playing, and writes one row per listen to SQLite.
-A second, background thread asks the genre services about new songs and saves
-their raw answers (enrich.run_fetch); the app turns them into genres when it opens.
+Background threads ask the genre services about new songs and save their raw
+answers: ListenBrainz in batches when Settings has a token (enrich.run_listenbrainz),
+MusicBrainz's search one song at a time otherwise (enrich.run_fetch). The app turns
+the answers into genres when it opens.
 Run with pythonw so there is no console window.
 
 Design for lightness:
@@ -270,6 +272,32 @@ class LookupWorker(threading.Thread):
                 time.sleep(LOOKUP_DELAY_SECONDS)
 
 
+class ListenBrainzWorker(LookupWorker):
+    """With a ListenBrainz token in Settings: genres for queued songs in batches.
+    Its own thread, so it isn't held up while MusicBrainz's search waits out a refusal."""
+
+    def __init__(self):
+        threading.Thread.__init__(self, name="listenbrainz", daemon=True)
+        self.wake = threading.Event()
+
+    def run(self):
+        import enrich
+        time.sleep(LOOKUP_DELAY_SECONDS)
+        while True:
+            try:
+                if enrich.listenbrainz_token(db.load_config()):
+                    with closing(db.connect()) as c:
+                        waiting = enrich.listenbrainz_count(c)
+                    if waiting:
+                        log.info("asking ListenBrainz about %d song(s)", waiting)
+                        enrich.run_listenbrainz()
+            except Exception:
+                log.exception("ListenBrainz pass failed")
+            if self.wake.wait(LOOKUP_CHECK_SECONDS):
+                self.wake.clear()
+                time.sleep(LOOKUP_DELAY_SECONDS)
+
+
 class PictureWorker(LookupWorker):
     """Looks up album covers and artist pictures (Deezer), most-listened first. Its own
     thread, so a long wait on a genre service doesn't hold pictures back."""
@@ -375,12 +403,14 @@ async def run():
     merged = db.merge_split_listens(conn)  # older listens a pause split in two
     if merged:
         log.info("joined %d listen(s) that a pause had split", merged)
-    worker, pictures = LookupWorker(), PictureWorker()
+    worker, listenbrainz, pictures = LookupWorker(), ListenBrainzWorker(), PictureWorker()
     worker.start()
+    listenbrainz.start()
     pictures.start()
 
     def new_listen():
         worker.nudge()
+        listenbrainz.nudge()
         pictures.nudge()  # maybe a new artist
     tracker = Tracker(conn, cfg, on_new_listen=new_listen)
     mgr = await _ask(Manager.request_async())
@@ -394,6 +424,7 @@ async def run():
             stamp = _config_stamp()
             if stamp != seen_cfg:  # Settings changed: apply without a restart
                 seen_cfg, cfg = stamp, db.load_config()
+                listenbrainz.nudge()  # maybe a ListenBrainz token was added
                 tracker.min_ms = int(cfg["min_listen_seconds"] * 1000)
                 if cfg.get("record", True) != recording:
                     recording = not recording
