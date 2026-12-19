@@ -687,8 +687,7 @@ function sideHtml(side) {
   for (let i = 0; i < lead; i++) cells += `<span></span>`;
   for (let dd = 1; dd <= n; dd++) {
     const day = new Date(y, mo, dd);
-    const other = side === "left" ? day > picker.to : day < picker.from;  // would move the other end too
-    const cls = [+day === +t ? "today" : "", picker.first && day < picker.first ? "nodata" : "", other ? "other" : ""].filter(Boolean).join(" ");
+    const cls = [+day === +t ? "today" : "", picker.first && day < picker.first ? "nodata" : ""].filter(Boolean).join(" ");
     cells += `<button class="rp-day ${cls}" data-day="${isoDay(day)}" ${day > t ? "disabled" : ""}>${dd}</button>`;
   }
   const navBtn = (dir, off) => `<button class="rp-nav" data-nav="${dir}" ${off ? "disabled" : ""} aria-label="${dir < 0 ? "Previous" : "Next"} month">

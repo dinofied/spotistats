@@ -616,7 +616,7 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 }
 .rp-day:hover:not(:disabled)::before { background: var(--hover); }
 .rp-day:disabled { color: var(--faint); opacity: .45; cursor: default; }
-.rp-day.nodata, .rp-day.other { color: var(--faint); }
+.rp-day.nodata { color: var(--faint); }
 .rp-day.today { font-weight: 800; color: var(--accent-strong); }
 .rp-day.in { background: var(--accent-soft); }
 .rp-day.start { background: linear-gradient(90deg, transparent 50%, var(--accent-soft) 50%); }
