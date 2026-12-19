@@ -269,7 +269,9 @@ def album_detail(conn, album_id, a, b):
            WHERE t.album_id=? AND l.started_at>=? AND l.started_at<?
            GROUP BY t.id ORDER BY ms DESC, plays DESC, t.title""", (album_id, a, b))]
     cover = al["cover_big"] or al["cover"]
+    # "row_cover": the light copy, for the song rows (the 1000x1000 one is for the big picture)
     return {"id": al["id"], "name": al["name"], "artist": al["artist"], "covers": [cover] if cover else [],
+            "row_cover": al["cover"],
             "ms": sum(s["ms"] for s in songs), "plays": sum(s["plays"] for s in songs),
             "albums": [], "songs": songs}
 

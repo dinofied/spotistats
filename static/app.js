@@ -818,8 +818,8 @@ const detailRow = (i, name, it, cover) => `<div class="drow">
   </div>`;
 
 // An artist's rows show the album with each song; a genre's, whose songs are by many
-// artists, show the artist with each song and album. An album's songs all share its
-// cover, so they have none, and show their artists only when those differ from the album's.
+// artists, show the artist with each song and album. An album's songs show its cover, like
+// every other song row, and their artists only when those differ from the album's.
 function detailListHtml(d, tab, kind) {
   const by = (name, artist) => (kind === "genre" && artist ? `${name} - ${artist}` : name);
   const songName = (s) => kind === "genre" ? by(s.name, s.artist)
@@ -827,8 +827,9 @@ function detailListHtml(d, tab, kind) {
     : s.album ? `${s.name} - ${s.album}` : s.name;
   const rows = tab === "albums"
     ? d.albums.map((a, i) => detailRow(i, a.name ? by(a.name, a.artist) : "No album", a, art({ ...a, name: a.name || "?" }, "songs")))
-    : d.songs.map((s, i) => detailRow(i, songName(s), s,
-        kind === "album" ? "" : art(s, "songs")));  // the song's album cover, as album rows have
+    : d.songs.map((s, i) => detailRow(i, songName(s), s, kind === "album"
+        ? art({ name: d.name, covers: d.row_cover ? [d.row_cover] : [] }, "albums")  // the album's own cover
+        : art(s, "songs")));  // the song's album cover, as album rows have
   return `<div class="detail-list-inner">${rows.join("") || `<div class="dempty">Nothing in this period</div>`}</div>`;
 }
 
