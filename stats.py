@@ -327,6 +327,29 @@ def genre_detail(conn, tag_id, a, b, specific=False):
 
 TOP = {"songs": top_tracks, "albums": top_albums, "artists": top_artists, "genres": top_genres}
 
+_LAST_PLAYED = {
+    "track": "SELECT MAX(started_at) FROM listens WHERE track_id=?",
+    "album": "SELECT MAX(l.started_at) FROM listens l JOIN tracks t ON t.id=l.track_id WHERE t.album_id=?",
+    "artist": "SELECT MAX(l.started_at) FROM listens l JOIN track_artists ta ON ta.track_id=l.track_id WHERE ta.artist_id=?",
+    "genre": "SELECT MAX(l.started_at) FROM listens l JOIN track_tags tt ON tt.track_id=l.track_id WHERE tt.tag_id=?",
+}
+
+
+def detail(conn, kind, item_id, a, b, **kw):
+    """The details of a song, album, artist or genre in the range. When it has no plays
+    there (opened from search, or a link to something played long ago), all of its time
+    instead, marked all_time, with when it was last played, rather than an empty 0 plays."""
+    fn = {"track": track_detail, "album": album_detail, "artist": artist_detail, "genre": genre_detail}[kind]
+    d = fn(conn, item_id, a, b, **kw)
+    if d is None or d["plays"]:
+        return d
+    whole = fn(conn, item_id, 0, 1 << 62, **kw)
+    if not whole["plays"]:
+        return d
+    whole["all_time"] = True
+    whole["last_played"] = conn.execute(_LAST_PLAYED[kind], (item_id,)).fetchone()[0]
+    return whole
+
 
 # ------------------------------------------------------------- insights
 

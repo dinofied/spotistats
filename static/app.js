@@ -1216,7 +1216,11 @@ const trackDetailHtml = (d) => `<h2 class="detail-title">${esc(d.name)}</h2>
   <div class="detail-sub">${d.artists?.length ? d.artists.map((a) => linkTo("artist", a.id, a.name)).join(", ") : esc(d.artist)}${
     d.album ? ` - ${linkTo("album", d.album_id, d.album)}` : ""}</div>
   <div class="detail-len">${songLength(d.duration_ms)}</div>
-  <div class="detail-stats">${plural(d.plays, "play")} - ${fmtTime(d.ms)}</div>`;
+  <div class="detail-stats">${plural(d.plays, "play")} - ${fmtTime(d.ms)}</div>${allTimeNote(d)}`;
+
+/** Under the numbers when nothing was played in the range: they're all time instead. */
+const allTimeNote = (d) => d.all_time ? `<div class="detail-note">Not played in this period, so this is all time.${
+  d.last_played ? ` Last played ${esc(new Date(d.last_played * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}.` : ""}</div>` : "";
 
 // Album, artist or genre: name, picture (a genre's is a mosaic of its top album covers),
 // an album's artist, time and plays, then Albums / Songs (an album: Songs only; Songs only
@@ -1228,7 +1232,7 @@ const hasAlbums = (d) => d.albums.some((a) => a.id != null);
 const listDetailHtml = (d, kind) => `<h2 class="detail-title">${esc(d.name)}</h2>
   ${art(d, kind + "s").replace('class="art', 'class="art pic')}
   ${kind === "album" ? `<div class="detail-sub">${linkTo("artist", d.artist_id, d.artist)}</div>` : ""}
-  <div class="detail-stats">${fmtTime(d.ms)} - ${plural(d.plays, "play")}</div>
+  <div class="detail-stats">${fmtTime(d.ms)} - ${plural(d.plays, "play")}</div>${allTimeNote(d)}
   <div class="seg small detail-tabs" role="group" aria-label="Show the ${kind}'s">
     ${hasAlbums(d) ? `<button data-tab="albums">Albums</button>` : ""}<button data-tab="songs">Songs</button></div>
   <div class="detail-list" id="detail-list"></div>`;

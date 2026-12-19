@@ -193,22 +193,22 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/artist/(\d+)", path)
             if m:
                 a, b = self.range_args(q)
-                d = stats.artist_detail(conn(), int(m.group(1)), a, b)
+                d = stats.detail(conn(), "artist", int(m.group(1)), a, b)
                 return self.send_json(d) if d else self.send_json({"error": "no such artist"}, 404)
             m = re.fullmatch(r"/api/album/(\d+)", path)
             if m:
                 a, b = self.range_args(q)
-                d = stats.album_detail(conn(), int(m.group(1)), a, b)
+                d = stats.detail(conn(), "album", int(m.group(1)), a, b)
                 return self.send_json(d) if d else self.send_json({"error": "no such album"}, 404)
             m = re.fullmatch(r"/api/genre/(\d+)", path)
             if m:
                 a, b = self.range_args(q)
-                d = stats.genre_detail(conn(), int(m.group(1)), a, b, self.specific(q))
+                d = stats.detail(conn(), "genre", int(m.group(1)), a, b, specific=self.specific(q))
                 return self.send_json(d) if d else self.send_json({"error": "no such genre"}, 404)
             m = re.fullmatch(r"/api/track/(\d+)", path)
             if m:
                 a, b = self.range_args(q)
-                d = stats.track_detail(conn(), int(m.group(1)), a, b)
+                d = stats.detail(conn(), "track", int(m.group(1)), a, b)
                 return self.send_json(d) if d else self.send_json({"error": "no such song"}, 404)
             if path == "/api/search":
                 return self.send_json(stats.search(conn(), q.get("q", [""])[0][:100]))
