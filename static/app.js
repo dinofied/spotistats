@@ -534,8 +534,8 @@ function calendarPeriod(d) {
   if (dayCount(start, end) < MIN_CAL_DAYS) return null;
   if (dayCount(start, end) <= 371) return { from: start, to: end, years: null };
   const years = [];
-  for (let y = end.getFullYear(); y >= start.getFullYear(); y--) years.push(y);
-  const year = years.includes(state.calYear) ? state.calYear : years[0];
+  for (let y = start.getFullYear(); y <= end.getFullYear(); y++) years.push(y);  // oldest first
+  const year = years.includes(state.calYear) ? state.calYear : years[years.length - 1];  // default: the latest
   return { from: new Date(Math.max(start, new Date(year, 0, 1))), to: new Date(Math.min(end, new Date(year, 11, 31))), years, year };
 }
 
@@ -635,14 +635,15 @@ function drawCalendar(d) {
 }
 
 // ------------------------------------------------------- custom range
-// The Custom button opens a picker: quick picks on the left (this week, last month, a
-// whole year...), two months on the right. Click the first day, then the last (the
-// same day twice for one day), or a month's name for that whole month; Apply.
-const picker = { open: false, from: null, to: null, hover: null, month: null, first: null };
+// The Custom button opens a picker: the first day on the left, the last on the right.
+// Each side has its own month and year: arrows, the month and year lists, or the mouse
+// wheel over it. Apply shows those days.
+const picker = { open: false, from: null, to: null, left: null, right: null, first: null };
 const pickerEl = $("#picker");
 const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
 const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
 const shortDay = (d, year = true) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}) });
+const CHEVRON = `<svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>`;
 
 /** "Mar 3 – 9, 2026"-style text for a range of days. */
 function fmtRange(a, b) {
@@ -662,73 +663,60 @@ function customLabel() {
   b.title = set ? "Change the days shown" : "Pick the days to show";
 }
 
-function pickerPresets() {
-  const t = today(), y = t.getFullYear(), m = t.getMonth();
-  const week = addDays(t, -((t.getDay() + 6) % 7));
-  const list = [
-    ["This week", week, t], ["Last week", addDays(week, -7), addDays(week, -1)],
-    ["This month", new Date(y, m, 1), t], ["Last month", new Date(y, m - 1, 1), new Date(y, m, 0)],
-    ["Last 90 days", addDays(t, -89), t],
-    ["This year", new Date(y, 0, 1), t], ["Last year", new Date(y - 1, 0, 1), new Date(y - 1, 11, 31)],
-  ];
-  const firstYear = picker.first ? picker.first.getFullYear() : y - 1;
-  for (let yr = y - 2; yr >= firstYear; yr--) list.push([String(yr), new Date(yr, 0, 1), new Date(yr, 11, 31)]);
-  return list;
+/** A month to show, kept between the first month with a listen and this month. */
+function clampMonth(m) {
+  const max = addMonths(today(), 0), min = picker.first ? addMonths(picker.first, 0) : null;
+  if (m > max) return max;
+  if (min && m < min) return min;
+  return m;
 }
 
-function monthHtml(m, side) {
-  const y = m.getFullYear(), mo = m.getMonth(), t = today();
+function sideHtml(side) {
+  const view = picker[side], chosen = side === "left" ? picker.from : picker.to;
+  const y = view.getFullYear(), mo = view.getMonth(), t = today();
+  const firstYear = picker.first ? picker.first.getFullYear() : t.getFullYear() - 1;
+  const months = [...Array(12)].map((_, m) => {
+    const off = (y === t.getFullYear() && m > t.getMonth()) || (picker.first && y === firstYear && m < picker.first.getMonth());
+    return `<option value="${m}" ${m === mo ? "selected" : ""} ${off ? "disabled" : ""}>${new Date(2000, m, 1).toLocaleDateString(undefined, { month: "long" })}</option>`;
+  }).join("");
+  let years = "";
+  for (let yr = firstYear; yr <= t.getFullYear(); yr++) years += `<option value="${yr}" ${yr === y ? "selected" : ""}>${yr}</option>`;
   const lead = (new Date(y, mo, 1).getDay() + 6) % 7, n = new Date(y, mo + 1, 0).getDate();
-  const firstMonth = picker.first ? addMonths(picker.first, 0) : null;
-  const prevOff = side === "left" && firstMonth && m <= firstMonth;
-  const nextOff = side === "right" && m >= addMonths(t, 0);
-  const nav = (dir, off) => `<button class="rp-nav" data-nav="${dir}" ${off ? "disabled" : ""} aria-label="${dir < 0 ? "Earlier" : "Later"} months">
-    <svg viewBox="0 0 24 24"><path d="${dir < 0 ? "M14.5 6 8.5 12l6 6" : "M9.5 6l6 6-6 6"}"/></svg></button>`;
   const wd = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: "short" }).slice(0, 2));
   let cells = "";
   for (let i = 0; i < lead; i++) cells += `<span></span>`;
   for (let dd = 1; dd <= n; dd++) {
     const day = new Date(y, mo, dd);
-    const cls = [+day === +t ? "today" : "", picker.first && day < picker.first ? "nodata" : ""].filter(Boolean).join(" ");
+    const other = side === "left" ? day > picker.to : day < picker.from;  // would move the other end too
+    const cls = [+day === +t ? "today" : "", picker.first && day < picker.first ? "nodata" : "", other ? "other" : ""].filter(Boolean).join(" ");
     cells += `<button class="rp-day ${cls}" data-day="${isoDay(day)}" ${day > t ? "disabled" : ""}>${dd}</button>`;
   }
-  return `<div class="rp-month">
-    <div class="rp-mhead">${side === "left" ? nav(-1, prevOff) : "<span></span>"}
-      <button class="rp-mtitle" data-month="${y}-${mo}" title="The whole month">${m.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</button>
-      ${side === "right" ? nav(1, nextOff) : "<span></span>"}</div>
+  const navBtn = (dir, off) => `<button class="rp-nav" data-nav="${dir}" ${off ? "disabled" : ""} aria-label="${dir < 0 ? "Previous" : "Next"} month">
+    <svg viewBox="0 0 24 24"><path d="${dir < 0 ? "M14.5 6 8.5 12l6 6" : "M9.5 6l6 6-6 6"}"/></svg></button>`;
+  return `<div class="rp-side" data-side="${side}">
+    <div class="rp-label">${side === "left" ? "From" : "To"}<b>${chosen ? esc(shortDay(chosen)) : ""}</b></div>
+    <div class="rp-mhead">
+      ${navBtn(-1, +clampMonth(addMonths(view, -1)) === +view)}
+      <span class="rp-select"><select data-pick="month" aria-label="${side === "left" ? "First" : "Last"} day's month">${months}</select>${CHEVRON}</span>
+      <span class="rp-select"><select data-pick="year" aria-label="${side === "left" ? "First" : "Last"} day's year">${years}</select>${CHEVRON}</span>
+      ${navBtn(1, +clampMonth(addMonths(view, 1)) === +view)}
+    </div>
     <div class="rp-week">${wd.map((w) => `<span>${w}</span>`).join("")}</div>
     <div class="rp-grid">${cells}</div>
   </div>`;
 }
 
 function drawPicker() {
-  $("#rp-presets").innerHTML = pickerPresets().map(([label, a, b], i) =>
-    `<button class="rp-preset" data-preset="${i}">${label}</button>`).join("");
-  $("#rp-months").innerHTML = monthHtml(picker.month, "left") + monthHtml(addMonths(picker.month, 1), "right");
-  paintPicker();
-}
-
-/** Marks the chosen days (or, while picking the last one, the days up to the pointer). */
-function paintPicker() {
-  let a = picker.from, b = picker.to || (picker.from && picker.hover) || picker.from;
-  if (a && b < a) [a, b] = [b, a];
+  $("#rp-months").innerHTML = sideHtml("left") + sideHtml("right");
+  const [a, b] = [picker.from, picker.to];
   pickerEl.querySelectorAll(".rp-day").forEach((el) => {
     const day = parseDay(el.dataset.day);
-    const on = a && day >= a && day <= b;
-    el.classList.toggle("in", !!on);
-    el.classList.toggle("start", !!a && +day === +a);
-    el.classList.toggle("end", !!a && +day === +b);
-    el.classList.toggle("single", !!a && +a === +b && +day === +a);
+    el.classList.toggle("in", day >= a && day <= b);
+    el.classList.toggle("start", +day === +a);
+    el.classList.toggle("end", +day === +b);
+    el.classList.toggle("single", +a === +b && +day === +a);
   });
-  const presets = pickerPresets();
-  pickerEl.querySelectorAll(".rp-preset").forEach((el) => {
-    const [, pa, pb] = presets[el.dataset.preset];
-    el.classList.toggle("active", !!(picker.from && picker.to && +pa === +picker.from && +pb === +picker.to));
-  });
-  const done = picker.from && picker.to;
-  $("#rp-summary").innerHTML = done ? `<b>${esc(fmtRange(picker.from, picker.to))}</b> · ${plural(dayCount(picker.from, picker.to), "day")}`
-    : picker.from ? "Now click the last day (the same day again for just that day)" : "Click the first day, or pick one on the left";
-  $("#rp-apply").disabled = !done;
+  $("#rp-summary").innerHTML = `<b>${esc(fmtRange(a, b))}</b> · ${plural(dayCount(a, b), "day")}`;
 }
 
 async function openPicker() {
@@ -736,10 +724,10 @@ async function openPicker() {
     try { const s = await api("/api/span"); if (s.first) { const f = new Date(s.first * 1000); picker.first = new Date(f.getFullYear(), f.getMonth(), f.getDate()); } } catch {}
   }
   const set = state.range === "custom" && state.from && state.to;
-  [picker.from, picker.to] = set ? [state.from, state.to].sort().map(parseDay) : [null, null];
-  picker.hover = null;
-  const show = picker.to || today();
-  picker.month = addMonths(show, -1);  // the right-hand month shows the range's end (or this month)
+  if (set) [picker.from, picker.to] = [state.from, state.to].sort().map(parseDay);
+  else { picker.to = today(); picker.from = addDays(picker.to, -6); }  // start from the last 7 days
+  picker.left = clampMonth(addMonths(picker.from, 0));
+  picker.right = clampMonth(addMonths(picker.to, 0));
   drawPicker();
   picker.open = true;
   pickerEl.hidden = false;
@@ -754,48 +742,83 @@ function closePicker() {
   $('#range [data-range="custom"]').setAttribute("aria-expanded", "false");
   setTimeout(() => { if (!picker.open) pickerEl.hidden = true; }, 180);
 }
-function applyPicker(a, b) {
-  if (b < a) [a, b] = [b, a];
+function applyPicker() {
   closePicker();
-  Object.assign(state, { range: "custom", from: isoDay(a), to: isoDay(b) });
+  Object.assign(state, { range: "custom", from: isoDay(picker.from), to: isoDay(picker.to) });
   saveState(); render();
 }
+const showMonth = (side, m) => { picker[side] = clampMonth(m); drawPicker(); };
 
 pickerEl.addEventListener("click", (e) => {
+  const sideEl = e.target.closest(".rp-side");
+  if (!sideEl) return;
+  const side = sideEl.dataset.side;
   const day = e.target.closest(".rp-day");
   if (day && !day.disabled) {
     const d = parseDay(day.dataset.day);
-    if (!picker.from || picker.to) { picker.from = d; picker.to = null; }
-    else if (d < picker.from) { picker.to = picker.from; picker.from = d; }
-    else picker.to = d;
-    picker.hover = null;
-    return paintPicker();
+    if (side === "left") {  // the first day; past the last one, the last one moves with it
+      picker.from = d;
+      if (picker.to < d) { picker.to = d; picker.right = addMonths(d, 0); }
+    } else {
+      picker.to = d;
+      if (picker.from > d) { picker.from = d; picker.left = addMonths(d, 0); }
+    }
+    return drawPicker();
   }
   const nav = e.target.closest("[data-nav]");
-  if (nav && !nav.disabled) { picker.month = addMonths(picker.month, Number(nav.dataset.nav)); return drawPicker(); }
-  const mt = e.target.closest("[data-month]");
-  if (mt) {
-    const [y, m] = mt.dataset.month.split("-").map(Number);
-    picker.from = new Date(y, m, 1);
-    picker.to = new Date(Math.min(new Date(y, m + 1, 0), today()));
-    return paintPicker();
-  }
-  const pre = e.target.closest("[data-preset]");
-  if (pre) { const [, a, b] = pickerPresets()[pre.dataset.preset]; return applyPicker(a, b); }
+  if (nav && !nav.disabled) showMonth(side, addMonths(picker[side], Number(nav.dataset.nav)));
 });
-pickerEl.addEventListener("mouseover", (e) => {
-  const day = e.target.closest(".rp-day");
-  if (!picker.from || picker.to || !day || day.disabled) return;
-  picker.hover = parseDay(day.dataset.day);
-  paintPicker();
+pickerEl.addEventListener("change", (e) => {
+  const sel = e.target.closest("select[data-pick]");
+  if (!sel) return;
+  const side = sel.closest(".rp-side").dataset.side, v = picker[side];
+  showMonth(side, sel.dataset.pick === "month" ? new Date(v.getFullYear(), Number(sel.value), 1) : new Date(Number(sel.value), v.getMonth(), 1));
 });
+let wheelAt = 0;  // the wheel over a side turns its months (one per notch, not a flood from a touchpad)
+pickerEl.addEventListener("wheel", (e) => {
+  const sideEl = e.target.closest(".rp-side");
+  if (!sideEl || e.target.closest("select")) return;
+  e.preventDefault();
+  if (Math.abs(e.deltaY) < 4 || performance.now() - wheelAt < 140) return;
+  wheelAt = performance.now();
+  const side = sideEl.dataset.side;
+  showMonth(side, addMonths(picker[side], e.deltaY > 0 ? 1 : -1));
+}, { passive: false });
 pickerEl.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && picker.from && picker.to && !e.target.closest(".rp-day, [data-month], [data-preset], [data-nav]")) applyPicker(picker.from, picker.to);
+  if (e.key === "Enter" && !e.target.closest("select, .rp-day, .rp-nav, #rp-cancel")) { e.preventDefault(); applyPicker(); }
 });
-$("#rp-apply").addEventListener("click", () => picker.from && picker.to && applyPicker(picker.from, picker.to));
+$("#rp-apply").addEventListener("click", applyPicker);
 $("#rp-cancel").addEventListener("click", closePicker);
 document.addEventListener("mousedown", (e) => {
   if (picker.open && !pickerEl.contains(e.target) && !e.target.closest('[data-range="custom"]')) closePicker();
+});
+
+// ------------------------------------------------------ page back / forward
+// The mouse's side buttons (and Alt+Left / Alt+Right) go back and forth through the
+// pages opened, each back where it was scrolled to.
+const pages = { back: [], fwd: [] };
+async function stepPage(dir) {
+  const from = dir < 0 ? pages.back : pages.fwd, to = dir < 0 ? pages.fwd : pages.back;
+  const entry = from.pop();
+  if (!entry) return;
+  to.push({ view: state.view, scroll: mainEl.scrollTop });
+  closeDetail(); closePicker();
+  state.view = entry.view; saveState();
+  await render({ resetScroll: true, tabSwitch: true });
+  if (entry.scroll && state.view === entry.view) mainEl.scrollTop = entry.scroll;
+}
+// Chromium would go back/forward itself on these buttons; there is no page to go to, so
+// stop it and step through the app's pages instead.
+addEventListener("mouseup", (e) => {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  stepPage(e.button === 3 ? -1 : 1);
+});
+addEventListener("mousedown", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
+addEventListener("keydown", (e) => {
+  if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.target.closest?.("input, textarea, select")) return;
+  e.preventDefault();
+  stepPage(e.key === "ArrowLeft" ? -1 : 1);
 });
 
 // ---------------------------------------------------------------- search
@@ -1347,7 +1370,9 @@ async function showDetail(kind, id, { refresh = false, tab = null, back = false,
   Object.assign(detail, { kind, id, key, data: d });
   if (!detail.tab) detailCard.style.removeProperty("--pic");
   const html = LISTS.has(kind) ? listDetailHtml(d, kind) : trackDetailHtml(d);
-  detailBody.innerHTML = html.replace(' loading="lazy"', "");  // already loaded; lazy would wait for the slide
+  // Already loaded (readyCover); lazy would wait for the slide and pop in mid-way. Every
+  // picture: a genre's mosaic has four.
+  detailBody.innerHTML = html.replaceAll(' loading="lazy"', "");
   markLoaded(detailBody);
   sizePicture();
   if (LISTS.has(kind) && detail.tab) {
@@ -1449,7 +1474,10 @@ detailBody.addEventListener("keydown", (e) => {
   if (o && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openFromDetail(o.dataset.open, Number(o.dataset.id)); }
 });
 
-function go(v) { closeDetail(); closePicker(); state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true }); }
+function go(v) {
+  if (v !== state.view) { pages.back.push({ view: state.view, scroll: mainEl.scrollTop }); pages.fwd = []; }  // for the mouse's back button
+  closeDetail(); closePicker(); state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true });
+}
 
 $("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) go(b.dataset.view); });
 view.addEventListener("click", (e) => {

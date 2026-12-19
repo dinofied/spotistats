@@ -24,7 +24,6 @@
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
         <input id="search-input" type="text" placeholder="Search" autocomplete="off" spellcheck="false"
           aria-label="Search songs, albums, artists and genres" aria-controls="search-results" role="combobox" aria-expanded="false">
-        <kbd>Ctrl K</kbd>
         <div class="search-results" id="search-results" role="listbox" hidden></div>
       </div>
       <nav id="nav">
@@ -70,9 +69,8 @@
             <button data-range="all">All time</button>
             <button data-range="custom" aria-haspopup="dialog">Custom</button>
           </div>
-          <!-- Custom range: quick picks, two months to click a first and last day in. -->
+          <!-- Custom range: the first day on the left, the last on the right. -->
           <div class="picker" id="picker" role="dialog" aria-label="Pick the days to show" hidden>
-            <div class="rp-presets" id="rp-presets"></div>
             <div class="rp-main">
               <div class="rp-months" id="rp-months"></div>
               <div class="rp-foot">

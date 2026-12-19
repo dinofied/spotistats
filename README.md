@@ -95,7 +95,7 @@ listened to the album for an hour (to keep the covers folder small). The rest ke
 Click any song, album, artist or genre for its details, and any picture there to see it at full size. Artists and genres list their albums and
 songs ranked by time (Songs only, when none of the songs has album info); an album lists its songs.
 In the details, the artists and album of a song and the rows of those lists open their own
-details, with **Back** to return. **Search** (top left, or Ctrl+K) finds songs, albums,
+details, with **Back** to return. **Search** (top left; Ctrl+K jumps there) finds songs, albums,
 artists and genres by name.
 
 **Featured artists count.** A song's time counts toward every artist on it: the main one
@@ -108,9 +108,11 @@ only shown, never used to merge listens.
 
 **Insights** has a GitHub-style **Listening activity** calendar: a square per day, greener
 the more you listened. Ranges over a year show one year at a time; click a day to see just
-that day. **Custom** in the time range opens a picker: quick picks (this week, last month, a
-whole year...) or two months to click a first and last day in (a month's name picks the
-whole month).
+that day. **Custom** in the time range opens a picker: the first day on the left, the last
+on the right, each with its own month and year lists (or arrows, or the mouse wheel over it).
+
+The mouse's back and forward side buttons (or Alt+Left / Alt+Right) step through the pages
+you opened, each back where you had scrolled to.
 
 The work is split so the collector stays light and the app never waits on the network:
 
