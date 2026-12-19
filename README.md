@@ -65,6 +65,13 @@ and paste it into **Settings → Genre lookups**; the app checks it with ListenB
 saving it. Its matches are kept only when the artist and title agree with yours; songs it
 can't match go to MusicBrainz's one-at-a-time search as before. Without a token nothing
 changes. Requests go 1 every 2 seconds (ListenBrainz allows 30 per 10 seconds).
+With a token, song lengths come along with the genres; songs whose genres came earlier
+are asked for their length once, in batches, after the genre queue is empty.
+
+**Most specific genres.** The Genres page can show **All genres** or **Most specific**.
+Most specific leaves a broad genre out of a song that also has a more specific form of it
+(a longer name ending in it: *rock* next to *indie rock* or *pop rock*), so each song
+counts toward the genres that describe it best.
 
 **Artist pictures** come from Deezer too. Windows only gets the album cover from Spotify,
 so the collector looks each artist up on Deezer once (most-listened first, 1 request a
@@ -87,6 +94,23 @@ listened to the album for an hour (to keep the covers folder small). The rest ke
 
 Click any song, album, artist or genre for its details, and any picture there to see it at full size. Artists and genres list their albums and
 songs ranked by time (Songs only, when none of the songs has album info); an album lists its songs.
+In the details, the artists and album of a song and the rows of those lists open their own
+details, with **Back** to return. **Search** (top left, or Ctrl+K) finds songs, albums,
+artists and genres by name.
+
+**Featured artists count.** A song's time counts toward every artist on it: the main one
+and the ones the title features ("Song (feat. A & B)", "(with A)"). Featured artists get
+their own page and picture like any other.
+
+**Song lengths** come from Spotify for songs played while the collector runs, and from
+MusicBrainz (through its search or ListenBrainz) for the rest; the MusicBrainz length is
+only shown, never used to merge listens.
+
+**Insights** has a GitHub-style **Listening activity** calendar: a square per day, greener
+the more you listened. Ranges over a year show one year at a time; click a day to see just
+that day. **Custom** in the time range opens a picker: quick picks (this week, last month, a
+whole year...) or two months to click a first and last day in (a month's name picks the
+whole month).
 
 The work is split so the collector stays light and the app never waits on the network:
 

@@ -84,8 +84,19 @@ CREATE TABLE IF NOT EXISTS tracks (
     tag_source    TEXT,                          -- track | album | artist | none
     lb_tried      INTEGER NOT NULL DEFAULT 0,    -- ListenBrainz matching version the song was asked with (enrich.LB_MATCHING)
     duration_ms   INTEGER,                       -- song length as Spotify reports it (if seen)
+    length_ms     INTEGER,                       -- song length from MusicBrainz, shown when Spotify's isn't known
+    length_checked INTEGER NOT NULL DEFAULT 0,   -- 1 once ListenBrainz was asked for the length
     UNIQUE (artist_id, title_key)
 );
+-- Every artist credited on a song: the main one (position 0), then the ones it features
+-- ("Song (feat. A & B)"). Artist rankings count a song's time for each of them.
+CREATE TABLE IF NOT EXISTS track_artists (
+    track_id  INTEGER NOT NULL REFERENCES tracks(id),
+    artist_id INTEGER NOT NULL REFERENCES artists(id),
+    position  INTEGER NOT NULL,
+    PRIMARY KEY (track_id, artist_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS track_artists_artist ON track_artists (artist_id);
 CREATE TABLE IF NOT EXISTS tags (
     id   INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
@@ -94,6 +105,7 @@ CREATE TABLE IF NOT EXISTS track_tags (
     track_id INTEGER NOT NULL REFERENCES tracks(id),
     tag_id   INTEGER NOT NULL REFERENCES tags(id),
     weight   REAL    NOT NULL,
+    broad    INTEGER NOT NULL DEFAULT 0,         -- 1: the song also has a more specific form of it (rock / indie rock)
     PRIMARY KEY (track_id, tag_id)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS album_tags (
@@ -155,6 +167,14 @@ def init_schema(conn):
         conn.execute("ALTER TABLE tracks ADD COLUMN duration_ms INTEGER")
     if "lb_tried" not in track_cols:
         conn.execute("ALTER TABLE tracks ADD COLUMN lb_tried INTEGER NOT NULL DEFAULT 0")
+    if "length_ms" not in track_cols:
+        conn.execute("ALTER TABLE tracks ADD COLUMN length_ms INTEGER")
+    if "length_checked" not in track_cols:
+        conn.execute("ALTER TABLE tracks ADD COLUMN length_checked INTEGER NOT NULL DEFAULT 0")
+    if "broad" not in {r[1] for r in conn.execute("PRAGMA table_info(track_tags)")}:
+        conn.execute("ALTER TABLE track_tags ADD COLUMN broad INTEGER NOT NULL DEFAULT 0")
+        mark_broad(conn)
+    link_artists(conn)  # songs from before track_artists, or added by an import
     # Apple and Deezer no longer give genres (store categories: nearly all "Alternative").
     # Songs that got theirs go back in the queue for MusicBrainz; their answers are dropped.
     conn.execute("DELETE FROM track_tags WHERE track_id IN "
@@ -315,7 +335,82 @@ def get_or_create_track(conn, artist, title, album, album_artist):
         "INSERT INTO tracks (artist_id, album_id, title, title_key, artist_credit) VALUES (?, ?, ?, ?, ?)",
         (artist_id, album_id, title, key, artist or main),
     ).lastrowid
+    link_artists(conn, [track_id])
     return track_id, album_id
+
+
+# "Song (feat. A & B)", "Song (with A)", "Song [with A feat. B]": the artists it features.
+_FEATURING = re.compile(r"[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^\)\]]+)[\)\]]", re.IGNORECASE)
+_NAME_SEPS = re.compile(r"((?:\s*(?:,|&|\band\b|\bfeat\b\.?|\bft\b\.?|\bfeaturing\b|\bwith\b)\s*)+)", re.IGNORECASE)
+
+
+def featured_artists(title, known=lambda key: False):
+    """Names of the artists a song title features, in order. known(name_key) tells
+    whether an artist of that name exists, so names that contain a separator
+    ("Earth, Wind & Fire", "Mumford & Sons") stay whole when they are known."""
+    out = []
+    for group in _FEATURING.findall(title or ""):
+        parts = _NAME_SEPS.split(group.strip())
+        names, seps = parts[::2], parts[1::2]
+        i = 0
+        while i < len(names):
+            j = len(names) - 1
+            while j > i:  # the longest run of pieces that is one known artist
+                whole = "".join(names[k] + (seps[k] if k < j else "") for k in range(i, j + 1))
+                if known(norm(whole)):
+                    break
+                j -= 1
+            # "X and the Y" / "X & the Y" is one band ("Christine and the Queens")
+            while j + 1 < len(names) and re.match(r"the\b", names[j + 1], re.IGNORECASE) \
+                    and re.fullmatch(r"\s*(?:&|and)\s*", seps[j], re.IGNORECASE):
+                j += 1
+            name = "".join(names[k] + (seps[k] if k < j else "") for k in range(i, j + 1)).strip()
+            if name and norm(name) not in {norm(n) for n in out}:
+                out.append(name)
+            i = j + 1
+    return out
+
+
+def _artist_known(conn):
+    return lambda key: conn.execute("SELECT 1 FROM artists WHERE name_key=?", (key,)).fetchone() is not None
+
+
+def link_artists(conn, track_ids=None):
+    """Fills track_artists for songs that have no rows there yet (all of them, or
+    the given ones): the main artist, then the featured ones from the title."""
+    if track_ids is None:
+        rows = conn.execute("SELECT id, artist_id, title FROM tracks t WHERE NOT EXISTS "
+                            "(SELECT 1 FROM track_artists ta WHERE ta.track_id=t.id)").fetchall()
+    else:
+        rows = [conn.execute("SELECT id, artist_id, title FROM tracks WHERE id=?", (i,)).fetchone() for i in track_ids]
+    known = _artist_known(conn)
+    for tid, artist_id, title in (r for r in rows if r):
+        conn.execute("INSERT OR IGNORE INTO track_artists (track_id, artist_id, position) VALUES (?, ?, 0)", (tid, artist_id))
+        for pos, name in enumerate(featured_artists(title, known), 1):
+            conn.execute("INSERT OR IGNORE INTO track_artists (track_id, artist_id, position) VALUES (?, ?, ?)",
+                         (tid, get_or_create_artist(conn, name), pos))
+    if rows and track_ids is None:  # a new song is committed with its listen
+        conn.commit()
+    return len(rows)
+
+
+def mark_broad(conn, track_ids=None):
+    """Sets track_tags.broad: a genre is broad on a song that also has a more specific
+    form of it, a longer name ending in it ("rock" next to "indie rock" or "pop rock").
+    For the given songs, or all. The caller commits."""
+    rows = conn.execute("SELECT x.track_id, x.tag_id, x.broad, g.name FROM track_tags x JOIN tags g ON g.id=x.tag_id"
+                        + ("" if track_ids is None else
+                           f" WHERE x.track_id IN ({','.join('?' * len(track_ids))})"),
+                        list(track_ids or [])).fetchall()
+    by_track = {}
+    for r in rows:
+        by_track.setdefault(r[0], []).append(r)
+    for tags in by_track.values():
+        names = [r[3] for r in tags]
+        for tid, tag_id, broad, name in tags:
+            now = int(any(n != name and n.endswith(" " + name) for n in names))
+            if now != broad:
+                conn.execute("UPDATE track_tags SET broad=? WHERE track_id=? AND tag_id=?", (now, tid, tag_id))
 
 
 def get_or_create_tag(conn, name):

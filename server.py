@@ -133,6 +133,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    @staticmethod
+    def specific(q):
+        """?genres=specific: broad genres left out where a song has a more specific one."""
+        return q.get("genres", [""])[0] == "specific"
+
     def range_args(self, q):
         rng = q.get("range", ["30d"])[0]
         return stats.resolve_range(rng, q.get("from", [None])[0], q.get("to", [None])[0])
@@ -153,11 +158,11 @@ class Handler(BaseHTTPRequestHandler):
                     "songs": stats.top_tracks(c, a, b, 3),
                     "albums": stats.top_albums(c, a, b, 3),
                     "artists": stats.top_artists(c, a, b, 3),
-                    "genres": stats.top_genres(c, a, b, 3),
+                    "genres": stats.top_genres(c, a, b, 3, specific=self.specific(q)),
                 })
             if path == "/api/insights":
                 a, b = self.range_args(q)
-                return self.send_json(stats.insights(conn(), a, b, q.get("bucket", ["auto"])[0]))
+                return self.send_json(stats.insights(conn(), a, b, q.get("bucket", ["auto"])[0], self.specific(q)))
             m = re.fullmatch(r"/api/top/(songs|albums|artists|genres)", path)
             if m:
                 a, b = self.range_args(q)
@@ -166,8 +171,8 @@ class Handler(BaseHTTPRequestHandler):
                 c = conn()
                 return self.send_json({
                     "summary": stats.summary(c, a, b),
-                    "items": stats.TOP[m.group(1)](c, a, b, limit, offset,
-                                                   **({"sort": q.get("sort", ["time"])[0]} if m.group(1) != "genres" else {})),
+                    "items": stats.TOP[m.group(1)](c, a, b, limit, offset, sort=q.get("sort", ["time"])[0],
+                                                   **({"specific": self.specific(q)} if m.group(1) == "genres" else {})),
                 })
             if path == "/api/changes":  # cheap fingerprint of what the collector has written
                 c = conn()
@@ -198,13 +203,18 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/genre/(\d+)", path)
             if m:
                 a, b = self.range_args(q)
-                d = stats.genre_detail(conn(), int(m.group(1)), a, b)
+                d = stats.genre_detail(conn(), int(m.group(1)), a, b, self.specific(q))
                 return self.send_json(d) if d else self.send_json({"error": "no such genre"}, 404)
             m = re.fullmatch(r"/api/track/(\d+)", path)
             if m:
                 a, b = self.range_args(q)
                 d = stats.track_detail(conn(), int(m.group(1)), a, b)
                 return self.send_json(d) if d else self.send_json({"error": "no such song"}, 404)
+            if path == "/api/search":
+                return self.send_json(stats.search(conn(), q.get("q", [""])[0][:100]))
+            if path == "/api/span":  # the first day with a listen, for the range picker
+                first = conn().execute("SELECT MIN(started_at) FROM listens").fetchone()[0]
+                return self.send_json({"first": first})
             if path == "/api/history":
                 a, b = self.range_args(q)
                 limit = max(1, min(int(q.get("limit", ["100"])[0]), 500))

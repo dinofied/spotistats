@@ -199,7 +199,7 @@ def import_archive(source, conn=None):
             if n % 200 == 0:
                 _progress("Albums", n, len(data["albums"]))
 
-        track_ids = []
+        track_ids, new_ids, tagged = [], [], []
         for n, t in enumerate(data["tracks"], 1):
             aid = artist_ids[t["artist"]]
             key = db.title_key(t["title"])
@@ -209,6 +209,7 @@ def import_archive(source, conn=None):
                     "INSERT INTO tracks (artist_id, album_id, title, title_key, artist_credit) VALUES (?, ?, ?, ?, ?)",
                     (aid, album_ids[t["album"]] if t.get("album") is not None else None,
                      t["title"], key, t.get("credit") or t["title"])).lastrowid
+                new_ids.append(tid)
                 processed = 0
             else:
                 tid, processed = row["id"], row["processed"]
@@ -217,6 +218,7 @@ def import_archive(source, conn=None):
             if t.get("processed") and not processed and t.get("tag_source") not in ("apple", "deezer"):
                 _set_tags(conn, "track_tags", "track_id", tid, t.get("tags", []))
                 conn.execute("UPDATE tracks SET processed=1, tag_source=? WHERE id=?", (t.get("tag_source"), tid))
+                tagged.append(tid)
                 res["tags_added"] += 1
             if n % 200 == 0:
                 _progress("Songs", n, len(data["tracks"]))
@@ -238,6 +240,9 @@ def import_archive(source, conn=None):
                 batch = []
                 _progress("Listens", n, total)
 
+        db.link_artists(conn, new_ids)  # their featured artists
+        for i in range(0, len(tagged), 500):
+            db.mark_broad(conn, tagged[i:i + 500])
         after = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("artists", "albums", "tracks")}
         res.update(artists_added=after["artists"] - before["artists"], albums_added=after["albums"] - before["albums"],
                    tracks_added=after["tracks"] - before["tracks"])

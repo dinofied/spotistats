@@ -268,11 +268,12 @@ def _mb_search_lookup(kind, query, min_score=85):
 _NOT_STUDIO = re.compile(r"\b(live|demo|remix|mix|instrumental|acoustic|karaoke|cover|edit|session)\b", re.I)
 
 
-def mb_track(artist, title, album=None):
+def mb_track(artist, title, album=None, info=None):
     """Song-level genres. A popular song has dozens of MusicBrainz recordings
     (live versions, remasters...) and usually only the studio one is tagged, so:
     search with the album first, skip live/demo/remix versions, prefer one that
-    already carries tags."""
+    already carries tags. info (a dict) gets the recording's "length" in ms, when
+    MusicBrainz knows it."""
     base = f"recording:{_q(title)} AND artist:{_q(artist)}"
     queries = ([f"{base} AND release:{_q(album)}"] if album else []) + [base]
     for query in queries:
@@ -284,7 +285,11 @@ def mb_track(artist, title, album=None):
         if not cands:
             continue
         cands.sort(key=lambda r: (not r.get("tags"), -len(r.get("releases") or [])))
+        if info is not None and "length" not in info:  # the best match's length, tagged or not
+            info["length"] = cands[0].get("length")
         detail = get_json(f"{MB_ROOT}recording/{cands[0]['id']}?inc=genres+tags&fmt=json", MB_LIMIT)
+        if info is not None and (detail or {}).get("length"):
+            info["length"] = detail["length"]
         tags = _mb_tags(detail or {})
         if tags:
             return tags
@@ -546,10 +551,10 @@ def get_image(url, limiter):
 
 
 _PICTURE_QUEUE_SQL = """SELECT ar.id, ar.name FROM artists ar
-    LEFT JOIN (SELECT t.artist_id, SUM(l.ms_listened) AS ms FROM listens l
-               JOIN tracks t ON t.id=l.track_id GROUP BY t.artist_id) p ON p.artist_id=ar.id
+    LEFT JOIN (SELECT ta.artist_id, SUM(l.ms_listened) AS ms FROM listens l
+               JOIN track_artists ta ON ta.track_id=l.track_id GROUP BY ta.artist_id) p ON p.artist_id=ar.id
     WHERE ar.picture IS NULL AND ar.picture_checked < ?
-      AND EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id=ar.id)
+      AND EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id=ar.id)
     ORDER BY COALESCE(p.ms, 0) DESC, ar.id"""
 
 
@@ -861,6 +866,12 @@ def _raw(conn, owner, owner_id, source):
     return None if row is None else json.loads(row["data"])
 
 
+def _save_length(conn, track_id, length):
+    """A song's length from MusicBrainz (shown when Spotify never said). The caller commits."""
+    if isinstance(length, int) and 0 < length < 6 * 3600_000:
+        conn.execute("UPDATE tracks SET length_ms=? WHERE id=?", (length, track_id))
+
+
 def _save_raw(conn, owner, owner_id, source, data, commit=True):
     conn.execute("INSERT OR REPLACE INTO fetched (owner, owner_id, source, data, fetched_at) VALUES (?, ?, ?, ?, ?)",
                  (owner, owner_id, source, json.dumps(data), int(time.time())))
@@ -913,9 +924,11 @@ def _step(conn, cfg, t, source, fetch):
     raw = _raw(conn, owner, oid, source)
     if raw is None and fetch:
         artist, title, album = t["artist"], t["title"], t["album"]
-        raw = {"track": lambda: mb_track(artist, title, album),
+        info = {}
+        raw = {"track": lambda: mb_track(artist, title, album, info),
                "album": lambda: mb_album(artist, album),
                "artist": lambda: mb_artist(artist)}[source]()
+        _save_length(conn, t["id"], info.get("length"))
         _save_raw(conn, owner, oid, source, raw)
     return owner, oid, raw, exclude, None
 
@@ -970,6 +983,7 @@ def process_track(conn, cfg, t):
             break
     conn.execute("DELETE FROM track_tags WHERE track_id=?", (t["id"],))
     _store(conn, "track_tags", "track_id", t["id"], tags)
+    db.mark_broad(conn, [t["id"]])
     conn.execute("DELETE FROM fetched WHERE owner='track' AND owner_id=?", (t["id"],))
     conn.execute("UPDATE tracks SET processed=?, tag_source=? WHERE id=?", (DONE, source, t["id"]))
     conn.commit()
@@ -1093,10 +1107,8 @@ def _lb_tags(entries, artist_mbid=None):
     return out
 
 
-def _lb_batch(conn, token, rows):
-    """Up to LB_METADATA songs: match their names 50 at a time, then fetch all their
-    genres in one request and save them as MusicBrainz's song/album/artist answers.
-    Returns how many were found; the rest are left to MusicBrainz's search."""
+def _lb_match(token, rows):
+    """{track id: ListenBrainz's match} for the songs it found, asked 50 at a time."""
     hits = {}
     for i in range(0, len(rows), LB_LOOKUPS):
         chunk = [t for t in rows[i:i + LB_LOOKUPS] if _lb_query(t)]
@@ -1108,18 +1120,34 @@ def _lb_batch(conn, token, rows):
             idx = hit.get("index", pos)
             if isinstance(idx, int) and 0 <= idx < len(chunk) and _lb_match_ok(chunk[idx], hit):
                 hits[chunk[idx]["id"]] = hit
+    return hits
+
+
+def _lb_metadata(token, hits, inc):
+    """MusicBrainz's data on the matched recordings, all in one request: {mbid: entry}."""
     mbids = sorted({h["recording_mbid"] for h in hits.values()})
     meta = get_json(f"{LB_ROOT}metadata/recording/", LB_LIMIT,
-                    body={"recording_mbids": mbids, "inc": "tag"}, token=token) if mbids else {}
-    meta = meta if isinstance(meta, dict) else {}
+                    body={"recording_mbids": mbids, "inc": inc}, token=token) if mbids else {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _lb_batch(conn, token, rows):
+    """Up to LB_METADATA songs: match their names 50 at a time, then fetch all their
+    genres (and lengths) in one request and save them as MusicBrainz's song/album/artist
+    answers. Returns how many were found; the rest are left to MusicBrainz's search."""
+    hits = _lb_match(token, rows)
+    meta = _lb_metadata(token, hits, "tag recording")
     found = 0
     for t in rows:
         hit = hits.get(t["id"])
         entry = meta.get(hit["recording_mbid"]) if hit else None
         if entry is None:  # not matched: MusicBrainz's search gets to try
-            conn.execute("UPDATE tracks SET lb_tried=? WHERE id=?", (LB_MATCHING, t["id"]))
+            # (and the same match wouldn't find its length either)
+            conn.execute("UPDATE tracks SET lb_tried=?, length_checked=1 WHERE id=?", (LB_MATCHING, t["id"]))
             continue
         tags = entry.get("tag") or {}
+        _save_length(conn, t["id"], (entry.get("recording") or {}).get("length"))
+        conn.execute("UPDATE tracks SET length_checked=1 WHERE id=?", (t["id"],))
         _save_raw(conn, "track", t["id"], "track", _lb_tags(tags.get("recording")), commit=False)
         if t["album_id"] and not t["album_checked"] and _raw(conn, "album", t["album_id"], "album") is None:
             _save_raw(conn, "album", t["album_id"], "album", _lb_tags(tags.get("release_group")), commit=False)
@@ -1157,6 +1185,19 @@ def run_listenbrainz():
                 continue  # the limiter holds the next request until the wait is over
             log.info("ListenBrainz: genres for %d of %d song(s); MusicBrainz's search gets the other %d",
                      found, len(rows), len(rows) - found)
+        while True:  # then the lengths of songs whose genres came before lengths were kept
+            token = listenbrainz_token(db.load_config())
+            if not token or token == _bad_token:
+                break
+            rows = conn.execute(_LENGTH_QUEUE_SQL + f" LIMIT {LB_METADATA}").fetchall()
+            if not rows:
+                break
+            try:
+                found = _lb_lengths(conn, token, rows)
+            except RateLimited as e:
+                log.info("%s; ListenBrainz length batch back in the queue", e)
+                continue
+            log.info("ListenBrainz: lengths for %d of %d song(s)", found, len(rows))
     except TokenRejected as e:
         _bad_token = token
         log.warning("%s; ListenBrainz lookups paused until the token in Settings changes", e)
@@ -1167,6 +1208,36 @@ def run_listenbrainz():
     finally:
         conn.close()
         _lb_lock.release()
+
+
+# Songs Spotify never told the length of, not yet asked of ListenBrainz (most-listened first).
+_LENGTH_QUEUE_SQL = """SELECT t.id, t.title, a.name AS artist, al.title AS album FROM tracks t
+    JOIN artists a ON a.id=t.artist_id LEFT JOIN albums al ON al.id=t.album_id
+    LEFT JOIN (SELECT track_id, SUM(ms_listened) AS ms FROM listens GROUP BY track_id) p ON p.track_id=t.id
+    WHERE t.duration_ms IS NULL AND t.length_ms IS NULL AND t.length_checked=0
+    ORDER BY COALESCE(p.ms, 0) DESC, t.id"""
+
+
+def _lb_lengths(conn, token, rows):
+    """Lengths for up to LB_METADATA songs: matched 50 at a time, then one request for
+    all of them. Every song asked is marked, found or not, so it is asked only once."""
+    hits = _lb_match(token, rows)
+    meta = _lb_metadata(token, hits, "recording")
+    found = 0
+    for t in rows:
+        hit = hits.get(t["id"])
+        length = ((meta.get(hit["recording_mbid"]) or {}).get("recording") or {}).get("length") if hit else None
+        if length:
+            _save_length(conn, t["id"], length)
+            found += 1
+        conn.execute("UPDATE tracks SET length_checked=1 WHERE id=?", (t["id"],))
+    conn.commit()
+    return found
+
+
+def lengths_count(conn):
+    """Songs whose length ListenBrainz hasn't been asked for yet."""
+    return conn.execute(f"SELECT COUNT(*) FROM ({_LENGTH_QUEUE_SQL})").fetchone()[0]
 
 
 def listenbrainz_count(conn):

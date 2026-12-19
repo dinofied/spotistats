@@ -19,6 +19,14 @@
         <img src="/static/logo.svg" alt="">
         <span>SpotiStats</span>
       </div>
+      <!-- Search: songs, albums, artists and genres; a result opens its details. -->
+      <div class="search" id="search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input id="search-input" type="text" placeholder="Search" autocomplete="off" spellcheck="false"
+          aria-label="Search songs, albums, artists and genres" aria-controls="search-results" role="combobox" aria-expanded="false">
+        <kbd>Ctrl K</kbd>
+        <div class="search-results" id="search-results" role="listbox" hidden></div>
+      </div>
       <nav id="nav">
         <button data-view="home" class="active">
           <svg viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-5h-6v5H5a1 1 0 0 1-1-1z"/></svg>Home</button>
@@ -60,12 +68,19 @@
             <button data-range="6m">6 months</button>
             <button data-range="12m">12 months</button>
             <button data-range="all">All time</button>
-            <button data-range="custom">Custom</button>
+            <button data-range="custom" aria-haspopup="dialog">Custom</button>
           </div>
-          <div class="custom" id="custom">
-            <input type="date" id="from" aria-label="From day">
-            <span>to</span>
-            <input type="date" id="to" aria-label="To day">
+          <!-- Custom range: quick picks, two months to click a first and last day in. -->
+          <div class="picker" id="picker" role="dialog" aria-label="Pick the days to show" hidden>
+            <div class="rp-presets" id="rp-presets"></div>
+            <div class="rp-main">
+              <div class="rp-months" id="rp-months"></div>
+              <div class="rp-foot">
+                <span class="rp-summary" id="rp-summary"></span>
+                <button class="btn" id="rp-cancel">Cancel</button>
+                <button class="btn primary" id="rp-apply">Apply</button>
+              </div>
+            </div>
           </div>
         </div>
         <div id="progress" class="progress reveal" hidden role="status" aria-live="polite">
@@ -81,6 +96,9 @@
       <aside id="detail" class="detail" aria-label="Song details" aria-hidden="true">
         <div class="detail-inner">
           <div class="detail-card">
+            <button class="detail-back" id="detail-back" title="Back" aria-label="Back to the previous details" hidden>
+              <svg viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></svg><span>Back</span>
+            </button>
             <button class="detail-close" id="detail-close" title="Close" aria-label="Close song details">
               <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
             </button>

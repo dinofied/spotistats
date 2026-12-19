@@ -31,6 +31,8 @@ function rangeQuery() {
   if (state.range === "custom") { p.set("from", state.from); p.set("to", state.to); }
   return p.toString();
 }
+// Genres page "Most specific": a song's broad genres (rock next to indie rock) left out.
+const genreQ = () => (state.genreMode === "specific" ? "&genres=specific" : "");
 
 // ---------------------------------------------------------------- helpers
 // The server only answers requests carrying this launch's secret (see server.py).
@@ -179,7 +181,7 @@ function podium(kind, items) {
 }
 
 async function renderHome(token) {
-  const d = await api(`/api/home?${rangeQuery()}`);
+  const d = await api(`/api/home?${rangeQuery()}${genreQ()}`);
   if (token !== renderToken) return;
   if (!d.summary.plays) {
     view.innerHTML = emptyState("No listening data for this period",
@@ -193,7 +195,7 @@ async function renderHome(token) {
 }
 
 // ------------------------------------------------------------------ lists
-const SORTABLE = new Set(["songs", "albums", "artists"]);
+const SORTABLE = new Set(["songs", "albums", "artists", "genres"]);
 const sortBy = (kind) => (SORTABLE.has(kind) && state.sort === "plays" ? "plays" : "time");
 const metric = (it, sort) => (sort === "plays" ? it.plays : it.ms);
 
@@ -210,10 +212,36 @@ function rowHtml(it, idx, kind, max, sort = "time") {
   </div>`;
 }
 
-async function renderList(kind, token) {
+/** Rows already shown, so an automatic reload brings back as many (up to 500) and the
+ *  scroll position holds; a fresh page starts with one PAGE. */
+const keepRows = (quiet, sel) => (quiet ? Math.min(500, Math.max(PAGE, view.querySelectorAll(sel).length)) : PAGE);
+
+// Lists load their next PAGE rows on their own as the end comes near (no "Show more").
+let moreObserver = null;
+function autoMore(token, load) {
+  moreObserver?.disconnect();
+  const el = $("#more");
+  if (!el) return;
+  let busy = false;
+  moreObserver = new IntersectionObserver(async (entries) => {
+    if (busy || !entries.some((e) => e.isIntersecting)) return;
+    busy = true; el.classList.add("busy");
+    let more = false;
+    try { more = await load(); } catch {}
+    if (token !== renderToken || !el.isConnected) return;
+    busy = false; el.classList.remove("busy");
+    if (!more) { moreObserver.disconnect(); el.remove(); return; }
+    moreObserver.unobserve(el); moreObserver.observe(el);  // still near the end (a short page): the next one too
+  }, { root: mainEl, rootMargin: "0px 0px 900px 0px" });
+  moreObserver.observe(el);
+}
+const MORE_HTML = `<div class="more-sentinel" id="more"><span class="spinner"></span>Loading more…</div>`;
+
+async function renderList(kind, token, quiet) {
   const sort = sortBy(kind);
-  const q = `${rangeQuery()}&sort=${sort}`;
-  const d = await api(`/api/top/${kind}?${q}&limit=${PAGE}&offset=0`);
+  const q = `${rangeQuery()}&sort=${sort}${kind === "genres" ? genreQ() : ""}`;
+  const first = keepRows(quiet, "#list > .row");
+  const d = await api(`/api/top/${kind}?${q}&limit=${first}&offset=0`);
   if (token !== renderToken) return;
   if (!d.items.length) {
     const extra = kind === "genres" && d.summary.plays
@@ -226,34 +254,45 @@ async function renderList(kind, token) {
   const max = metric(items[0], sort);
   const footer = [];
   if (kind === "genres") {
-    footer.push("Each song's full listening time counts toward every genre it's tagged with, so genre totals add up to more than your total time.");
+    footer.push(state.genreMode === "specific"
+      ? "Most specific: a broad genre is left out of a song that also has a more specific form of it (rock next to indie rock or pop rock), so songs count toward the genres that describe them best."
+      : "Each song's full listening time counts toward every genre it's tagged with, so genre totals add up to more than your total time.");
     if (d.summary.untagged_ms) footer.push(`${fmtTime(d.summary.untagged_ms)} of listening is on songs with no tags found anywhere.`);
   }
-  const sortSeg = SORTABLE.has(kind) ? `<div class="list-head"><span>Ranked by</span><div class="seg small" id="sort">
-      <button data-sort="time" class="${sort === "time" ? "active" : ""}">Time listened</button>
-      <button data-sort="plays" class="${sort === "plays" ? "active" : ""}">Plays</button></div></div>` : "";
-  view.innerHTML = `${sortSeg}<div class="list" id="list">${items.map((it, i) => rowHtml(it, i, kind, max, sort)).join("")}</div>
-    ${items.length === PAGE ? `<button class="btn more" id="more">Show more</button>` : ""}
+  if (kind === "artists") footer.push("A song's time counts toward every artist on it, featured artists included.");
+  const seg = (id, attr, on, opts) => `<div class="seg small" id="${id}">${opts.map(([v, label]) =>
+    `<button data-${attr}="${v}" class="${v === on ? "active" : ""}">${label}</button>`).join("")}</div>`;
+  const head = `<div class="list-head${kind === "genres" ? " two" : ""}">
+    ${kind === "genres" ? `<div class="lh-group"><span>Show</span>${seg("gmode", "gmode", state.genreMode === "specific" ? "specific" : "all",
+      [["all", "All genres"], ["specific", "Most specific"]])}</div>` : ""}
+    <div class="lh-group"><span>Ranked by</span>${seg("sort", "sort", sort, [["time", "Time listened"], ["plays", "Plays"]])}</div></div>`;
+  view.innerHTML = `${head}<div class="list" id="list">${items.map((it, i) => rowHtml(it, i, kind, max, sort)).join("")}</div>
+    ${items.length === first ? MORE_HTML : ""}
     ${footer.map((f) => `<p class="note">${esc(f)}</p>`).join("")}`;
 
-  const more = $("#more");
-  if (more) more.onclick = async () => {
-    more.disabled = true;
+  autoMore(token, async () => {
     const next = await api(`/api/top/${kind}?${q}&limit=${PAGE}&offset=${items.length}`);
-    const firstNew = $("#list").children.length;
-    $("#list").insertAdjacentHTML("beforeend",
-      next.items.map((it, i) => rowHtml(it, items.length + i, kind, max, sort)).join(""));
-    [...$("#list").children].slice(firstNew).forEach((r, i) => {
+    if (token !== renderToken) return false;
+    const list = $("#list"), firstNew = list.children.length;
+    list.insertAdjacentHTML("beforeend", next.items.map((it, i) => rowHtml(it, items.length + i, kind, max, sort)).join(""));
+    [...list.children].slice(firstNew).forEach((r, i) => {
       r.classList.add("row-in"); r.style.animationDelay = `${Math.min(i * 12, 240)}ms`;
     });
+    markSelected();
     items.push(...next.items);
-    if (next.items.length < PAGE) more.remove(); else more.disabled = false;
-  };
-  $("#sort")?.addEventListener("click", (e) => {
+    return next.items.length === PAGE;
+  });
+  $("#sort").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-sort]");
     if (!b || b.dataset.sort === sort) return;
     activate($("#sort"), b);
     state.sort = b.dataset.sort; saveState(); render();
+  });
+  $("#gmode")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-gmode]");
+    if (!b || b.dataset.gmode === (state.genreMode || "all")) return;
+    activate($("#gmode"), b);
+    state.genreMode = b.dataset.gmode; saveState(); render();
   });
 }
 
@@ -285,26 +324,26 @@ function historyHtml(items) {
   return groups.map((g) => `<h3 class="day-head">${esc(g.label)}</h3><div class="list">${g.rows.join("")}</div>`).join("");
 }
 
-async function renderHistory(token) {
+async function renderHistory(token, quiet) {
   const q = rangeQuery();
-  const d = await api(`/api/history?${q}&limit=${PAGE}&offset=0`);
+  const first = keepRows(quiet, "#history .hrow");
+  const d = await api(`/api/history?${q}&limit=${first}&offset=0`);
   if (token !== renderToken) return;
   if (!d.items.length) {
     view.innerHTML = emptyState("No listens in this period", "Play something on Spotify, or pick a different time range.");
     return;
   }
   const items = d.items.slice();
-  view.innerHTML = `<div id="history">${historyHtml(items)}</div>
-    ${items.length === PAGE ? `<button class="btn more" id="more">Show more</button>` : ""}`;
-  const more = $("#more");
-  if (more) more.onclick = async () => {
-    more.disabled = true;
+  view.innerHTML = `<div id="history">${historyHtml(items)}</div>${items.length === first ? MORE_HTML : ""}`;
+  autoMore(token, async () => {
     const next = await api(`/api/history?${q}&limit=${PAGE}&offset=${items.length}`);
+    if (token !== renderToken) return false;
     items.push(...next.items);
     $("#history").innerHTML = historyHtml(items);  // only grows below, so the scroll position holds
     markLoaded($("#history"));
-    if (next.items.length < PAGE) more.remove(); else more.disabled = false;
-  };
+    markSelected();
+    return next.items.length === PAGE;
+  });
 }
 
 // --------------------------------------------------------------- insights
@@ -411,7 +450,7 @@ function chartCard(id, title, sub, controls) {
 }
 
 async function renderInsights(token) {
-  const d = await api(`/api/insights?${rangeQuery()}&bucket=${state.bucket || "auto"}`);
+  const d = await api(`/api/insights?${rangeQuery()}&bucket=${state.bucket || "auto"}${genreQ()}`);
   if (token !== renderToken) return;
   if (!d.plays) {
     view.innerHTML = emptyState("No listening data for this period", "Play something on Spotify, or pick a different time range.");
@@ -449,6 +488,7 @@ async function renderInsights(token) {
     <div class="tiles">${tiles.map(([l, v]) => `<div class="stat"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("")}</div>
     <ul class="facts">${facts.map((f) => `<li>${f}</li>`).join("")}</ul>
     <div class="charts">
+      ${calendarCard(d)}
       ${chartCard("c-time", "Time listened", `Per ${d.bucket}`, seg)}
       ${chartCard("c-hour", "When you listen", "By hour of day")}
       ${chartCard("c-week", "Days of the week", "By day")}
@@ -470,6 +510,7 @@ async function renderInsights(token) {
     xLabel: (p, i) => WEEKDAYS[i].slice(0, 3),
     tip: (p, i) => `<b>${WEEKDAYS[i]}s</b><br>${fmtTime(p.ms)}`,
   });
+  drawCalendar(d);
   $("#bucket").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-bucket]");
     if (!b || b.disabled) return;
@@ -477,6 +518,359 @@ async function renderInsights(token) {
     state.bucket = b.dataset.bucket; saveState(); render();
   });
 }
+
+// ---------------------------------------------------- activity calendar
+// One square per day, a column per week (Monday on top), greener the more you listened
+// (in quarters of the days you listened). Shows the range; ranges over a year show one
+// year at a time. Clicking a day shows just that day.
+const DAY_MS = 86400000;
+const parseDay = (text) => new Date(text + "T00:00");
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const dayCount = (a, b) => Math.round((b - a) / DAY_MS) + 1;  // a..b, both counted
+const MIN_CAL_DAYS = 28;  // shorter ranges: the bar charts say it better
+
+function calendarPeriod(d) {
+  const start = parseDay(d.start), end = parseDay(d.end);
+  if (dayCount(start, end) < MIN_CAL_DAYS) return null;
+  if (dayCount(start, end) <= 371) return { from: start, to: end, years: null };
+  const years = [];
+  for (let y = end.getFullYear(); y >= start.getFullYear(); y--) years.push(y);
+  const year = years.includes(state.calYear) ? state.calYear : years[0];
+  return { from: new Date(Math.max(start, new Date(year, 0, 1))), to: new Date(Math.min(end, new Date(year, 11, 31))), years, year };
+}
+
+function calendarCard(d) {
+  const p = calendarPeriod(d);
+  if (!p) return "";
+  const years = p.years ? `<div class="seg small" id="cal-year">${p.years.map((y) =>
+    `<button data-year="${y}" class="${y === p.year ? "active" : ""}">${y}</button>`).join("")}</div>` : "";
+  return `<div class="card chart-card cal-card">
+    <div class="card-head"><div><h2>Listening activity</h2><div class="chart-sub" id="cal-sub"></div></div>${years}</div>
+    <div class="cal" id="cal"></div>
+  </div>`;
+}
+
+function drawCalendar(d) {
+  const host = $("#cal");
+  if (!host) return;
+  const p = calendarPeriod(d);
+  const first = addDays(p.from, -((p.from.getDay() + 6) % 7));  // the Monday of the first week
+  const weeks = Math.ceil(dayCount(first, p.to) / 7);
+  const days = [];
+  for (let i = 0; i < weeks * 7; i++) {
+    const day = addDays(first, i), key = isoDay(day);
+    days.push({ day, key, ms: d.days[key] || 0, out: day < p.from || day > p.to });
+  }
+  const shown = days.filter((x) => !x.out);
+  const heard = shown.filter((x) => x.ms).map((x) => x.ms).sort((a, b) => a - b);
+  const cut = (f) => heard[Math.min(heard.length - 1, Math.floor(f * heard.length))];
+  const cuts = heard.length ? [cut(0.25), cut(0.5), cut(0.75)] : [];
+  const level = (ms) => (!ms ? 0 : ms <= cuts[0] ? 1 : ms <= cuts[1] ? 2 : ms <= cuts[2] ? 3 : 4);
+  $("#cal-sub").textContent = `${plural(heard.length, "day")} with listening, of ${shown.length.toLocaleString()}` +
+    (p.years ? ` in ${p.year}` : "");
+  // A month's name over the week its 1st falls in (and over the first week, if there is room).
+  const months = [];
+  for (let w = 0; w < weeks; w++) {
+    const firstOf = days.slice(w * 7, w * 7 + 7).find((x) => !x.out && x.day.getDate() === 1);
+    if (firstOf) months.push([w, firstOf.day]);
+  }
+  if (!months.length || months[0][0] > 2) months.unshift([0, p.from]);
+  const fmtLong = (day) => day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+
+  let lastW = 0;
+  const draw = () => {
+    const W = host.clientWidth;
+    if (W === lastW) return;
+    lastW = W;
+    const LABELS = 30, unit = (W - LABELS) / weeks;  // room per week: a square and its gap
+    const gap = unit >= 14 ? 3 : 2, cell = Math.max(7, Math.min(18, Math.floor(unit - gap)));
+    host.style.setProperty("--cell", `${cell}px`);
+    host.style.setProperty("--cal-gap", `${gap}px`);
+    host.innerHTML = `<div class="cal-wrap" style="grid-template-columns:${LABELS}px auto">
+        <div></div>
+        <div class="cal-months" style="grid-template-columns:repeat(${weeks}, var(--cell))">${months.map(([w, day]) =>
+          `<span style="grid-column:${w + 1} / span 4">${day.toLocaleDateString(undefined, { month: "short" })}</span>`).join("")}</div>
+        <div class="cal-days"><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span></span></div>
+        <div class="cal-grid">${days.map((x) => x.out ? `<i class="out"></i>`
+          : `<i class="l${level(x.ms)}" data-day="${x.key}"></i>`).join("")}</div>
+      </div>
+      <div class="cal-legend"><span>Less</span>${[0, 1, 2, 3, 4].map((l) => `<i class="l${l}"></i>`).join("")}<span>More</span></div>
+      <div class="tooltip" hidden></div>`;
+    const tip = host.querySelector(".tooltip"), grid = host.querySelector(".cal-grid");
+    grid.addEventListener("mousemove", (e) => {
+      const c = e.target.closest("i[data-day]");
+      grid.querySelectorAll("i.on").forEach((x) => x.classList.remove("on"));
+      if (!c) { tip.hidden = true; return; }
+      c.classList.add("on");
+      const ms = d.days[c.dataset.day] || 0;
+      tip.innerHTML = `<b>${ms ? fmtTime(ms) : "No listening"}</b> on ${esc(fmtLong(parseDay(c.dataset.day)))}` +
+        (ms ? `<br><span class="tip-hint">Click to see this day</span>` : "");
+      tip.hidden = false;
+      const box = host.getBoundingClientRect(), r = c.getBoundingClientRect();
+      let left = r.left - box.left + r.width / 2 - tip.offsetWidth / 2;
+      left = Math.max(0, Math.min(left, box.width - tip.offsetWidth));
+      tip.style.left = `${left}px`;
+      tip.style.top = `${r.top - box.top - tip.offsetHeight - 8}px`;
+    });
+    grid.addEventListener("mouseleave", () => { tip.hidden = true; grid.querySelectorAll("i.on").forEach((x) => x.classList.remove("on")); });
+    grid.addEventListener("click", (e) => {
+      const c = e.target.closest("i[data-day]");
+      if (!c || !d.days[c.dataset.day]) return;
+      state.range = "custom"; state.from = state.to = c.dataset.day;
+      saveState(); render({ resetScroll: true });
+    });
+  };
+  draw();
+  const ro = new ResizeObserver(() => (host.isConnected ? draw() : ro.disconnect()));
+  ro.observe(host);
+  $("#cal-year")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-year]");
+    if (!b || Number(b.dataset.year) === p.year) return;
+    activate($("#cal-year"), b);
+    state.calYear = Number(b.dataset.year); saveState();
+    const card = host.closest(".cal-card");
+    card.classList.add("swapping");
+    setTimeout(() => { ro.disconnect(); drawCalendar(d); card.classList.remove("swapping"); }, 120);
+  });
+}
+
+// ------------------------------------------------------- custom range
+// The Custom button opens a picker: quick picks on the left (this week, last month, a
+// whole year...), two months on the right. Click the first day, then the last (the
+// same day twice for one day), or a month's name for that whole month; Apply.
+const picker = { open: false, from: null, to: null, hover: null, month: null, first: null };
+const pickerEl = $("#picker");
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
+const shortDay = (d, year = true) => d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}) });
+
+/** "Mar 3 – 9, 2026"-style text for a range of days. */
+function fmtRange(a, b) {
+  if (b < a) [a, b] = [b, a];
+  if (+a === +b) return shortDay(a);
+  if (a.getFullYear() !== b.getFullYear()) return `${shortDay(a)} – ${shortDay(b)}`;
+  if (a.getMonth() === b.getMonth() && a.getDate() === 1 && b.getDate() === new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate())
+    return a.toLocaleDateString(undefined, { month: "long", year: "numeric" });  // a whole month
+  if (a.getMonth() === 0 && a.getDate() === 1 && b.getMonth() === 11 && b.getDate() === 31) return String(a.getFullYear());
+  return `${shortDay(a, false)} – ${shortDay(b, false)}, ${b.getFullYear()}`;
+}
+
+function customLabel() {
+  const b = $('#range [data-range="custom"]');
+  const set = state.range === "custom" && state.from && state.to;
+  b.textContent = set ? fmtRange(parseDay(state.from), parseDay(state.to)) : "Custom";
+  b.title = set ? "Change the days shown" : "Pick the days to show";
+}
+
+function pickerPresets() {
+  const t = today(), y = t.getFullYear(), m = t.getMonth();
+  const week = addDays(t, -((t.getDay() + 6) % 7));
+  const list = [
+    ["This week", week, t], ["Last week", addDays(week, -7), addDays(week, -1)],
+    ["This month", new Date(y, m, 1), t], ["Last month", new Date(y, m - 1, 1), new Date(y, m, 0)],
+    ["Last 90 days", addDays(t, -89), t],
+    ["This year", new Date(y, 0, 1), t], ["Last year", new Date(y - 1, 0, 1), new Date(y - 1, 11, 31)],
+  ];
+  const firstYear = picker.first ? picker.first.getFullYear() : y - 1;
+  for (let yr = y - 2; yr >= firstYear; yr--) list.push([String(yr), new Date(yr, 0, 1), new Date(yr, 11, 31)]);
+  return list;
+}
+
+function monthHtml(m, side) {
+  const y = m.getFullYear(), mo = m.getMonth(), t = today();
+  const lead = (new Date(y, mo, 1).getDay() + 6) % 7, n = new Date(y, mo + 1, 0).getDate();
+  const firstMonth = picker.first ? addMonths(picker.first, 0) : null;
+  const prevOff = side === "left" && firstMonth && m <= firstMonth;
+  const nextOff = side === "right" && m >= addMonths(t, 0);
+  const nav = (dir, off) => `<button class="rp-nav" data-nav="${dir}" ${off ? "disabled" : ""} aria-label="${dir < 0 ? "Earlier" : "Later"} months">
+    <svg viewBox="0 0 24 24"><path d="${dir < 0 ? "M14.5 6 8.5 12l6 6" : "M9.5 6l6 6-6 6"}"/></svg></button>`;
+  const wd = [0, 1, 2, 3, 4, 5, 6].map((i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: "short" }).slice(0, 2));
+  let cells = "";
+  for (let i = 0; i < lead; i++) cells += `<span></span>`;
+  for (let dd = 1; dd <= n; dd++) {
+    const day = new Date(y, mo, dd);
+    const cls = [+day === +t ? "today" : "", picker.first && day < picker.first ? "nodata" : ""].filter(Boolean).join(" ");
+    cells += `<button class="rp-day ${cls}" data-day="${isoDay(day)}" ${day > t ? "disabled" : ""}>${dd}</button>`;
+  }
+  return `<div class="rp-month">
+    <div class="rp-mhead">${side === "left" ? nav(-1, prevOff) : "<span></span>"}
+      <button class="rp-mtitle" data-month="${y}-${mo}" title="The whole month">${m.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</button>
+      ${side === "right" ? nav(1, nextOff) : "<span></span>"}</div>
+    <div class="rp-week">${wd.map((w) => `<span>${w}</span>`).join("")}</div>
+    <div class="rp-grid">${cells}</div>
+  </div>`;
+}
+
+function drawPicker() {
+  $("#rp-presets").innerHTML = pickerPresets().map(([label, a, b], i) =>
+    `<button class="rp-preset" data-preset="${i}">${label}</button>`).join("");
+  $("#rp-months").innerHTML = monthHtml(picker.month, "left") + monthHtml(addMonths(picker.month, 1), "right");
+  paintPicker();
+}
+
+/** Marks the chosen days (or, while picking the last one, the days up to the pointer). */
+function paintPicker() {
+  let a = picker.from, b = picker.to || (picker.from && picker.hover) || picker.from;
+  if (a && b < a) [a, b] = [b, a];
+  pickerEl.querySelectorAll(".rp-day").forEach((el) => {
+    const day = parseDay(el.dataset.day);
+    const on = a && day >= a && day <= b;
+    el.classList.toggle("in", !!on);
+    el.classList.toggle("start", !!a && +day === +a);
+    el.classList.toggle("end", !!a && +day === +b);
+    el.classList.toggle("single", !!a && +a === +b && +day === +a);
+  });
+  const presets = pickerPresets();
+  pickerEl.querySelectorAll(".rp-preset").forEach((el) => {
+    const [, pa, pb] = presets[el.dataset.preset];
+    el.classList.toggle("active", !!(picker.from && picker.to && +pa === +picker.from && +pb === +picker.to));
+  });
+  const done = picker.from && picker.to;
+  $("#rp-summary").innerHTML = done ? `<b>${esc(fmtRange(picker.from, picker.to))}</b> · ${plural(dayCount(picker.from, picker.to), "day")}`
+    : picker.from ? "Now click the last day (the same day again for just that day)" : "Click the first day, or pick one on the left";
+  $("#rp-apply").disabled = !done;
+}
+
+async function openPicker() {
+  if (!picker.first) {
+    try { const s = await api("/api/span"); if (s.first) { const f = new Date(s.first * 1000); picker.first = new Date(f.getFullYear(), f.getMonth(), f.getDate()); } } catch {}
+  }
+  const set = state.range === "custom" && state.from && state.to;
+  [picker.from, picker.to] = set ? [state.from, state.to].sort().map(parseDay) : [null, null];
+  picker.hover = null;
+  const show = picker.to || today();
+  picker.month = addMonths(show, -1);  // the right-hand month shows the range's end (or this month)
+  drawPicker();
+  picker.open = true;
+  pickerEl.hidden = false;
+  void pickerEl.offsetWidth;
+  pickerEl.classList.add("open");
+  $('#range [data-range="custom"]').setAttribute("aria-expanded", "true");
+}
+function closePicker() {
+  if (!picker.open) return;
+  picker.open = false;
+  pickerEl.classList.remove("open");
+  $('#range [data-range="custom"]').setAttribute("aria-expanded", "false");
+  setTimeout(() => { if (!picker.open) pickerEl.hidden = true; }, 180);
+}
+function applyPicker(a, b) {
+  if (b < a) [a, b] = [b, a];
+  closePicker();
+  Object.assign(state, { range: "custom", from: isoDay(a), to: isoDay(b) });
+  saveState(); render();
+}
+
+pickerEl.addEventListener("click", (e) => {
+  const day = e.target.closest(".rp-day");
+  if (day && !day.disabled) {
+    const d = parseDay(day.dataset.day);
+    if (!picker.from || picker.to) { picker.from = d; picker.to = null; }
+    else if (d < picker.from) { picker.to = picker.from; picker.from = d; }
+    else picker.to = d;
+    picker.hover = null;
+    return paintPicker();
+  }
+  const nav = e.target.closest("[data-nav]");
+  if (nav && !nav.disabled) { picker.month = addMonths(picker.month, Number(nav.dataset.nav)); return drawPicker(); }
+  const mt = e.target.closest("[data-month]");
+  if (mt) {
+    const [y, m] = mt.dataset.month.split("-").map(Number);
+    picker.from = new Date(y, m, 1);
+    picker.to = new Date(Math.min(new Date(y, m + 1, 0), today()));
+    return paintPicker();
+  }
+  const pre = e.target.closest("[data-preset]");
+  if (pre) { const [, a, b] = pickerPresets()[pre.dataset.preset]; return applyPicker(a, b); }
+});
+pickerEl.addEventListener("mouseover", (e) => {
+  const day = e.target.closest(".rp-day");
+  if (!picker.from || picker.to || !day || day.disabled) return;
+  picker.hover = parseDay(day.dataset.day);
+  paintPicker();
+});
+pickerEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && picker.from && picker.to && !e.target.closest(".rp-day, [data-month], [data-preset], [data-nav]")) applyPicker(picker.from, picker.to);
+});
+$("#rp-apply").addEventListener("click", () => picker.from && picker.to && applyPicker(picker.from, picker.to));
+$("#rp-cancel").addEventListener("click", closePicker);
+document.addEventListener("mousedown", (e) => {
+  if (picker.open && !pickerEl.contains(e.target) && !e.target.closest('[data-range="custom"]')) closePicker();
+});
+
+// ---------------------------------------------------------------- search
+// Songs, albums, artists and genres by name, most-listened first; a result opens its
+// details. Ctrl+K (or /) jumps here; arrows and Enter pick; Esc leaves.
+const searchBox = $("#search"), searchInput = $("#search-input"), searchOut = $("#search-results");
+const SEARCH_KINDS = [["artists", "Artists", "artist"], ["songs", "Songs", "track"], ["albums", "Albums", "album"], ["genres", "Genres", "genre"]];
+let searchTimer = 0, searchSeq = 0;
+
+function showSearch(on) {
+  searchOut.hidden = !on;
+  searchInput.setAttribute("aria-expanded", String(on));
+}
+function searchActive(i) {
+  const items = [...searchOut.querySelectorAll(".sr-item")];
+  items.forEach((el, k) => el.classList.toggle("active", k === i));
+  items[i]?.scrollIntoView({ block: "nearest" });
+}
+async function runSearch() {
+  const text = searchInput.value.trim(), seq = ++searchSeq;
+  if (!text) return showSearch(false);
+  let r;
+  try { r = await api(`/api/search?q=${encodeURIComponent(text)}`); } catch { return; }
+  if (seq !== searchSeq) return;  // typed on meanwhile
+  // Kinds whose best result starts with the text lead, in SEARCH_KINDS' order ("post": the
+  // artist Post Malone before songs that merely contain it, like "Tommy Lee (feat. Post Malone)").
+  const starts = (k) => r[k][0].name.toLowerCase().startsWith(text.toLowerCase());
+  const kinds = SEARCH_KINDS.filter(([k]) => r[k].length).sort((a, b) => starts(b[0]) - starts(a[0]));
+  const groups = kinds.map(([k, label, open]) =>
+    `<div class="sr-head">${label}</div>` + r[k].map((it) => `<div class="sr-item" role="option" data-open="${open}" data-id="${Number(it.id)}">
+      ${art(it, k)}<div class="sr-text"><div class="sr-name">${esc(it.name)}</div><div class="sr-sub">${esc(it.sub)}</div></div>
+      <div class="sr-time" title="Listened in total">${it.ms ? fmtTime(it.ms) : ""}</div></div>`).join(""));
+  searchOut.innerHTML = groups.join("") || `<div class="sr-empty">Nothing called “${esc(text)}”</div>`;
+  markLoaded(searchOut);
+  searchActive(0);
+  showSearch(true);
+}
+function openSearchItem(el) {
+  if (!el) return;
+  showSearch(false);
+  searchInput.blur();
+  detail.stack = [];
+  showDetail(el.dataset.open, Number(el.dataset.id));
+}
+searchInput.addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 120); });
+searchInput.addEventListener("focus", () => { if (searchInput.value.trim() && searchOut.innerHTML) showSearch(true); });
+searchInput.addEventListener("keydown", (e) => {
+  const items = [...searchOut.querySelectorAll(".sr-item")];
+  const at = items.findIndex((el) => el.classList.contains("active"));
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (searchOut.hidden) return runSearch();
+    searchActive(Math.max(0, Math.min(items.length - 1, at + (e.key === "ArrowDown" ? 1 : -1))));
+  } else if (e.key === "Enter") {
+    clearTimeout(searchTimer);
+    if (!searchOut.hidden) openSearchItem(items[Math.max(at, 0)]);
+  } else if (e.key === "Escape") {
+    e.stopPropagation();
+    if (!searchOut.hidden) showSearch(false); else { searchInput.value = ""; searchInput.blur(); }
+  }
+});
+searchOut.addEventListener("mousedown", (e) => e.preventDefault());  // keep the typing focus
+searchOut.addEventListener("click", (e) => openSearchItem(e.target.closest(".sr-item")));
+searchOut.addEventListener("mousemove", (e) => {
+  const el = e.target.closest(".sr-item");
+  if (el && !el.classList.contains("active")) searchActive([...searchOut.querySelectorAll(".sr-item")].indexOf(el));
+});
+document.addEventListener("mousedown", (e) => { if (!searchBox.contains(e.target)) showSearch(false); });
+addEventListener("keydown", (e) => {
+  const typing = e.target.closest?.("input, textarea, select");
+  if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) {
+    e.preventDefault();
+    searchInput.focus(); searchInput.select();
+  }
+});
 
 // --------------------------------------------------------------- settings
 async function renderSettings(token) {
@@ -665,6 +1059,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function render({ quiet = false, resetScroll = false, tabSwitch = false } = {}) {
   const token = ++renderToken;
+  if (!quiet) moreObserver?.disconnect();
   const title = $("#title"), range = $("#range");
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
   if (!quiet && view.childElementCount && FADE_MS) {
@@ -684,10 +1079,8 @@ async function render({ quiet = false, resetScroll = false, tabSwitch = false } 
   range.classList.remove("fading");
   const rangeSeg = $("#range .seg");
   rangeSeg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.range === state.range));
-  $("#custom").classList.toggle("open", state.range === "custom");
+  customLabel();
   placePill(rangeSeg);
-  $("#from").value = state.from; $("#to").value = state.to;
-  $("#from").max = $("#to").max = isoDay(new Date());
 
   if (state.view !== "settings" && state.range === "custom" && !(state.from && state.to)) {
     view.innerHTML = emptyState("Pick a custom range", "Choose a start and end day above.");
@@ -699,8 +1092,8 @@ async function render({ quiet = false, resetScroll = false, tabSwitch = false } 
     if (state.view === "home") await renderHome(token);
     else if (state.view === "insights") await renderInsights(token);
     else if (state.view === "settings") await renderSettings(token);
-    else if (state.view === "history") await renderHistory(token);
-    else await renderList(state.view, token);
+    else if (state.view === "history") await renderHistory(token, quiet);
+    else await renderList(state.view, token, quiet);
   } catch (e) {
     if (token === renderToken) view.innerHTML = emptyState("Couldn't load stats", e.message);
   }
@@ -723,7 +1116,8 @@ function settle() {
 // room): big cover, name, artist - album, length, and plays - time in the range.
 // What the details show: kind "track" | "album" | "artist" | "genre", and for the last
 // three which list is open.
-const detail = { kind: null, id: null, token: 0, key: "", data: null, tab: null };
+// stack: the details opened before this one from inside the details (for Back).
+const detail = { kind: null, id: null, token: 0, key: "", data: null, tab: null, stack: [] };
 const appEl = $(".app"), detailEl = $("#detail"), detailBody = $("#detail-body");
 
 const songLength = (ms) => {
@@ -790,9 +1184,15 @@ function markSelected() {
   });
 }
 
+/** A name in the details that opens that artist or album (plain text if it can't). */
+const linkTo = (kind, id, text) => (id == null ? esc(text)
+  : `<button class="dlink" data-open="${kind}" data-id="${Number(id)}" title="Show ${kind === "artist" ? "the artist" : "the album"}">${esc(text)}</button>`);
+const openAttrs = (kind, id) => (id == null ? "" : ` data-open="${kind}" data-id="${Number(id)}" tabindex="0" role="button"`);
+
 const trackDetailHtml = (d) => `<h2 class="detail-title">${esc(d.name)}</h2>
   ${art(d, "songs").replace('class="art', 'class="art pic')}
-  <div class="detail-sub">${esc(d.artist)}${d.album ? ` - ${esc(d.album)}` : ""}</div>
+  <div class="detail-sub">${d.artists?.length ? d.artists.map((a) => linkTo("artist", a.id, a.name)).join(", ") : esc(d.artist)}${
+    d.album ? ` - ${linkTo("album", d.album_id, d.album)}` : ""}</div>
   <div class="detail-len">${songLength(d.duration_ms)}</div>
   <div class="detail-stats">${plural(d.plays, "play")} - ${fmtTime(d.ms)}</div>`;
 
@@ -805,13 +1205,13 @@ const LISTS = new Set(["album", "artist", "genre"]);
 const hasAlbums = (d) => d.albums.some((a) => a.id != null);
 const listDetailHtml = (d, kind) => `<h2 class="detail-title">${esc(d.name)}</h2>
   ${art(d, kind + "s").replace('class="art', 'class="art pic')}
-  ${kind === "album" ? `<div class="detail-sub">${esc(d.artist)}</div>` : ""}
+  ${kind === "album" ? `<div class="detail-sub">${linkTo("artist", d.artist_id, d.artist)}</div>` : ""}
   <div class="detail-stats">${fmtTime(d.ms)} - ${plural(d.plays, "play")}</div>
   <div class="seg small detail-tabs" role="group" aria-label="Show the ${kind}'s">
     ${hasAlbums(d) ? `<button data-tab="albums">Albums</button>` : ""}<button data-tab="songs">Songs</button></div>
   <div class="detail-list" id="detail-list"></div>`;
 
-const detailRow = (i, name, it, cover) => `<div class="drow">
+const detailRow = (i, name, it, cover, open = "") => `<div class="drow"${open}>
     <span class="drank">${i + 1}.</span>${cover || ""}
     <div class="dmain"><div class="dname" title="${esc(name)}">${esc(name)}</div>
       <div class="dnums">${fmtTime(it.ms)} - ${plural(it.plays, "play")}</div></div>
@@ -826,10 +1226,12 @@ function detailListHtml(d, tab, kind) {
     : kind === "album" ? (s.artist && s.artist.toLowerCase() !== d.artist.toLowerCase() ? `${s.name} - ${s.artist}` : s.name)
     : s.album ? `${s.name} - ${s.album}` : s.name;
   const rows = tab === "albums"
-    ? d.albums.map((a, i) => detailRow(i, a.name ? by(a.name, a.artist) : "No album", a, art({ ...a, name: a.name || "?" }, "songs")))
+    ? d.albums.map((a, i) => detailRow(i, a.name ? by(a.name, a.artist) : "No album", a, art({ ...a, name: a.name || "?" }, "songs"),
+        openAttrs("album", a.id)))
     : d.songs.map((s, i) => detailRow(i, songName(s), s, kind === "album"
         ? art({ name: d.name, covers: d.row_cover ? [d.row_cover] : [] }, "albums")  // the album's own cover
-        : art(s, "songs")));  // the song's album cover, as album rows have
+        : art(s, "songs"),  // the song's album cover, as album rows have
+        openAttrs("track", s.id)));
   return `<div class="detail-list-inner">${rows.join("") || `<div class="dempty">Nothing in this period</div>`}</div>`;
 }
 
@@ -928,10 +1330,10 @@ detailBody.addEventListener("click", (e) => {
   showDetailList(detail.tab);
 });
 
-async function showDetail(kind, id, { refresh = false } = {}) {
+async function showDetail(kind, id, { refresh = false, tab = null, back = false, scroll = 0 } = {}) {
   const token = ++detail.token;
   let d;
-  try { d = await api(`/api/${kind}/${id}?${rangeQuery()}`); } catch { return; }
+  try { d = await api(`/api/${kind}/${id}?${rangeQuery()}${kind === "genre" ? genreQ() : ""}`); } catch { return; }
   if (token !== detail.token) return;  // something else was clicked meanwhile
   await readyCover(d);  // load and decode the picture first, so it doesn't pop in mid-slide
   if (token !== detail.token) return;
@@ -940,7 +1342,7 @@ async function showDetail(kind, id, { refresh = false } = {}) {
   const opening = detail.id == null;
   const key = JSON.stringify(d);
   if (same && key === detail.key) return;  // nothing new: leave the picture in place
-  if (!same) detail.tab = null;  // a newly picked album, artist or genre starts without a list
+  if (!same) detail.tab = tab;  // a newly picked album, artist or genre starts without a list (Back: the one it had)
   if (detail.tab === "albums" && !hasAlbums(d)) detail.tab = null;  // new range: no albums any more
   Object.assign(detail, { kind, id, key, data: d });
   if (!detail.tab) detailCard.style.removeProperty("--pic");
@@ -948,8 +1350,15 @@ async function showDetail(kind, id, { refresh = false } = {}) {
   detailBody.innerHTML = html.replace(' loading="lazy"', "");  // already loaded; lazy would wait for the slide
   markLoaded(detailBody);
   sizePicture();
-  if (LISTS.has(kind) && detail.tab) showDetailList(detail.tab, { animate: false });  // new range: same list
-  if (swap) { detailBody.classList.remove("swap"); void detailBody.offsetWidth; detailBody.classList.add("swap"); }
+  if (LISTS.has(kind) && detail.tab) {
+    showDetailList(detail.tab, { animate: false });  // new range: same list
+    if (scroll) $("#detail-list").scrollTop = scroll;
+  }
+  if (swap) {
+    detailBody.classList.remove("swap", "swap-back"); void detailBody.offsetWidth;
+    detailBody.classList.add(back ? "swap-back" : "swap");
+  }
+  $("#detail-back").hidden = !detail.stack.length;
   if (opening) {
     layoutDetail();
     appEl.classList.add("detail-open");
@@ -970,9 +1379,22 @@ function readyCover(d) {
   return Promise.race([Promise.all(all), new Promise((r) => setTimeout(r, 400))]);
 }
 
+/** From inside the details (a linked name, a row): open another, with Back to return. */
+function openFromDetail(kind, id) {
+  if (kind === detail.kind && id === detail.id) return;
+  detail.stack.push({ kind: detail.kind, id: detail.id, tab: detail.tab, scroll: $("#detail-list")?.scrollTop || 0 });
+  showDetail(kind, id);
+}
+function detailBack() {
+  const prev = detail.stack.pop();
+  if (prev) showDetail(prev.kind, prev.id, { tab: prev.tab, back: true, scroll: prev.scroll });
+}
+$("#detail-back").addEventListener("click", detailBack);
+
 function closeDetail() {
   if (detail.id == null) return;
-  detail.id = null; detail.tab = null; detail.token++;
+  detail.id = null; detail.tab = null; detail.token++; detail.stack = [];
+  $("#detail-back").hidden = true;
   appEl.classList.remove("detail-open");
   detailEl.setAttribute("aria-hidden", "true");
   markSelected();
@@ -980,7 +1402,9 @@ function closeDetail() {
 $("#detail-close").addEventListener("click", closeDetail);
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (lightbox.classList.contains("open")) closeLightbox(); else closeDetail();
+  if (picker.open) closePicker();
+  else if (lightbox.classList.contains("open")) closeLightbox();
+  else closeDetail();
 });
 
 // A cover or picture in the details (the big one, or an album in the list): click it to
@@ -1013,12 +1437,19 @@ function closeLightbox() {
   lightbox.hideLater = setTimeout(() => { if (!lightbox.classList.contains("open")) { lightbox.hidden = true; lightbox.replaceChildren(); } }, 260);
 }
 lightbox.addEventListener("click", closeLightbox);
+// A picture opens large; anything else marked data-open (a name, a row) opens its details.
 detailBody.addEventListener("click", (e) => {
   const a = e.target.closest(".art");
-  if (a && a.querySelector("img")) openLightbox(a);
+  if (a && a.querySelector("img")) return openLightbox(a);
+  const o = e.target.closest("[data-open]");
+  if (o) openFromDetail(o.dataset.open, Number(o.dataset.id));
+});
+detailBody.addEventListener("keydown", (e) => {
+  const o = e.target.closest?.(".drow[data-open]");
+  if (o && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openFromDetail(o.dataset.open, Number(o.dataset.id)); }
 });
 
-function go(v) { closeDetail(); state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true }); }
+function go(v) { closeDetail(); closePicker(); state.view = v; saveState(); render({ resetScroll: true, tabSwitch: true }); }
 
 $("#nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-view]"); if (b) go(b.dataset.view); });
 view.addEventListener("click", (e) => {
@@ -1029,6 +1460,7 @@ view.addEventListener("click", (e) => {
 });
 const openDetailFor = (el) => {
   const kind = kindOf(el);
+  detail.stack = [];  // opened from the page: a fresh start, nothing to go back to
   showDetail(kind, Number(el.dataset[kind]));
 };
 view.addEventListener("keydown", (e) => {
@@ -1038,16 +1470,11 @@ view.addEventListener("keydown", (e) => {
 document.querySelector(".seg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-range]");
   if (!b) return;
+  if (b.dataset.range === "custom") { picker.open ? closePicker() : openPicker(); return; }  // applies on its own
+  closePicker();
   state.range = b.dataset.range;
-  if (state.range === "custom" && !state.from) {  // start with the last 7 days
-    const now = new Date();
-    state.to = isoDay(now); state.from = isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
-  }
   saveState(); render();
 });
-["#from", "#to"].forEach((sel) => $(sel).addEventListener("change", () => {
-  state.from = $("#from").value; state.to = $("#to").value; saveState(); render();
-}));
 
 // ------------------------------------- progress banner, status pill
 // songCollector asks the genre services in the background and saves the answers;

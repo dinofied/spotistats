@@ -273,7 +273,8 @@ class LookupWorker(threading.Thread):
 
 
 class ListenBrainzWorker(LookupWorker):
-    """With a ListenBrainz token in Settings: genres for queued songs in batches.
+    """With a ListenBrainz token in Settings: genres for queued songs in batches, then
+    the lengths of songs Spotify never reported one for.
     Its own thread, so it isn't held up while MusicBrainz's search waits out a refusal."""
 
     def __init__(self):
@@ -287,7 +288,7 @@ class ListenBrainzWorker(LookupWorker):
             try:
                 if enrich.listenbrainz_token(db.load_config()):
                     with closing(db.connect()) as c:
-                        waiting = enrich.listenbrainz_count(c)
+                        waiting = enrich.listenbrainz_count(c) + enrich.lengths_count(c)  # genres, then lengths
                     if waiting:
                         log.info("asking ListenBrainz about %d song(s)", waiting)
                         enrich.run_listenbrainz()
