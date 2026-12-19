@@ -591,20 +591,22 @@ nav button, .seg button, .update-btn, .link, .btn { transition: background-color
 .rp-nav:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .rp-nav:disabled { opacity: .3; cursor: default; }
 .rp-nav svg { width: 18px; height: 18px; }
-/* Month and year lists: plain selects dressed as small buttons, a chevron drawn over them. */
+/* Month and year lists: plain selects dressed like the time range bar's buttons (muted
+   text on the bar's colour, brighter on hover), a chevron drawn over them. */
 .rp-select { position: relative; display: flex; }
 .rp-select:first-of-type { flex: 1; }
 .rp-select select {
   appearance: none; -webkit-appearance: none; width: 100%; cursor: pointer;
-  border: 1px solid var(--border); background: var(--sidebar); border-radius: 8px;
-  padding: 5px 26px 5px 10px; font-size: 13px; font-weight: 600; color: var(--text);
-  transition: border-color .15s ease, background-color .15s ease;
+  border: 1px solid var(--border); background: var(--sidebar); border-radius: 9px;
+  padding: 5px 26px 5px 11px; font-size: 13px; font-weight: 400; color: var(--muted);
+  transition: border-color .15s ease, color .15s ease;
 }
-.rp-select select:hover { background: var(--hover); }
+.rp-select:hover select, .rp-select select:focus-visible { color: var(--text); }
+.rp-select:hover svg { color: var(--text); }
 .rp-select select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .rp-select select option { background: var(--card); color: var(--text); font-weight: 500; }
-.rp-select svg { position: absolute; right: 7px; top: 50%; width: 14px; height: 14px; margin-top: -7px;
-  color: var(--muted); pointer-events: none; }
+.rp-select svg { position: absolute; right: 8px; top: 50%; width: 14px; height: 14px; margin-top: -7px;
+  color: var(--faint); pointer-events: none; transition: color .15s ease; }
 .rp-week, .rp-grid { display: grid; grid-template-columns: repeat(7, 36px); }
 .rp-week span { text-align: center; font-size: 11px; color: var(--faint); padding: 6px 0 4px; }
 .rp-day {
